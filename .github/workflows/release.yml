@@ -11,6 +11,7 @@ on:
       tag:
         description: "Existing tag to (re)build a release for, e.g. v0.1.0"
         required: true
+        type: string
 
 permissions:
   contents: write
@@ -96,6 +97,7 @@ jobs:
 
           cd dist
           if [ "$GOOS" = "windows" ]; then
+            command -v zip >/dev/null || sudo apt-get install -y zip
             zip -rq "${NAME}.zip" "${NAME}"
           else
             tar -czf "${NAME}.tar.gz" "${NAME}"
@@ -120,7 +122,9 @@ jobs:
 
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum * > checksums.txt && cat checksums.txt
+        run: |
+          sha256sum * > checksums.txt
+          cat checksums.txt
 
       - name: Create release
         uses: softprops/action-gh-release@v2
