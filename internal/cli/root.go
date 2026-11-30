@@ -62,11 +62,19 @@ func Execute() error {
 	return rootCmd.Execute()
 }
 
+// Version, Commit, and BuildDate are stamped at build time via -ldflags by the release workflow.
+var (
+	Version   = "dev"
+	Commit    = "none"
+	BuildDate = "unknown"
+)
+
 // NewRootCommand constructs the root Cobra command tree.
 func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "fmm",
 		Short:         "Factorio ModPack Manager — Prism-style isolated modpacks, cached Mod Portal API & local mod support",
+		Version:       fmt.Sprintf("%s (commit %s, built %s)", Version, Commit, BuildDate),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
