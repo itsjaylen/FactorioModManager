@@ -1,0 +1,743 @@
+package config
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// RetentionConfig controls how long superseded mod versions and snapshots are kept for rollback.
+type RetentionConfig struct {
+	Enabled              *bool `json:"enabled"`                 // Keep old mod versions in the pool for rollback (default: true)
+	Days                 int   `json:"days"`                    // Days to retain superseded versions & snapshots before prune (default: 30)
+	MaxVersionsPerMod    int   `json:"max_versions_per_mod"`    // Max historical versions tracked per mod (default: 5)
+	MaxSnapshots         int   `json:"max_snapshots"`           // Max snapshots kept per pack (default: 15)
+	AutoSnapshotOnUpdate *bool `json:"auto_snapshot_on_update"` // Auto-create a CoW snapshot before `pack update` (default: true)
+	AutoPrune            *bool `json:"auto_prune"`              // Auto-prune expired pool versions after updates (default: false)
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (r *RetentionConfig) IsEnabled() bool {
+	return r == nil || r.Enabled == nil || *r.Enabled
+}
+
+func (r *RetentionConfig) IsAutoSnapshotOnUpdate() bool {
+	return r == nil || r.AutoSnapshotOnUpdate == nil || *r.AutoSnapshotOnUpdate
+}
+
+func (r *RetentionConfig) IsAutoPrune() bool {
+	return r != nil && r.AutoPrune != nil && *r.AutoPrune
+}
+
+func (r *RetentionConfig) EffectiveDays() int {
+	if r == nil || r.Days <= 0 {
+		return 30
+	}
+	return r.Days
+}
+
+func (r *RetentionConfig) EffectiveMaxVersions() int {
+	if r == nil || r.MaxVersionsPerMod <= 0 {
+		return 5
+	}
+	return r.MaxVersionsPerMod
+}
+
+func (r *RetentionConfig) EffectiveMaxSnapshots() int {
+	if r == nil || r.MaxSnapshots <= 0 {
+		return 15
+	}
+	return r.MaxSnapshots
+}
+
+func (r *RetentionConfig) applyDefaults() {
+	if r.Enabled == nil {
+		r.Enabled = boolPtr(true)
+	}
+	if r.Days <= 0 {
+		r.Days = 30
+	}
+	if r.MaxVersionsPerMod <= 0 {
+		r.MaxVersionsPerMod = 5
+	}
+	if r.MaxSnapshots <= 0 {
+		r.MaxSnapshots = 15
+	}
+	if r.AutoSnapshotOnUpdate == nil {
+		r.AutoSnapshotOnUpdate = boolPtr(true)
+	}
+	if r.AutoPrune == nil {
+		r.AutoPrune = boolPtr(false)
+	}
+}
+
+// Config holds declarative user and application configuration for FMM (~/.config/fmm/config.json).
+// Works seamlessly both as a normal editable file and as a read-only NixOS Home Manager symlink!
+type Config struct {
+	DataDir              string          `json:"data_dir"`
+	FactorioDataDir      string          `json:"factorio_data_dir"`
+	FactorioBinary       string          `json:"factorio_binary"`
+	FactorioVersion      string          `json:"factorio_version"`
+	Username             string          `json:"username,omitempty"`
+	Token                string          `json:"token,omitempty"`
+	CacheTTLHours        int             `json:"cache_ttl_hours"`
+	LinkMode             string          `json:"link_mode"` // "auto", "symlink", "hardlink", "reflink", "copy"
+	Concurrency          int             `json:"concurrency"`
+	AutoBackupOnActivate *bool           `json:"auto_backup_on_activate"`
+	AutoSyncSettingsBack *bool           `json:"auto_sync_settings_back"`
+	DefaultSpaceAge      *bool           `json:"default_space_age"`
+	DefaultPortalSort    string          `json:"default_portal_sort"` // "downloads", "updated", "score", "name"
+	AutoResolveDeps      *bool           `json:"auto_resolve_deps"`
+	Retention            RetentionConfig `json:"retention"`
+	Keybinds             KeybindsConfig  `json:"keybinds"`
+
+	// Runtime state (persisted in <DataDir>/state.json so read-only Nix configs never fail on activate!).
+	ActivePack string `json:"active_pack,omitempty"`
+}
+
+// RuntimeState is stored in <DataDir>/state.json separately from declarative config.json.
+type RuntimeState struct {
+	ActivePack string `json:"active_pack,omitempty"`
+}
+
+// Credentials holds Factorio Mod Portal authentication details.
+type Credentials struct {
+	Username string
+	Token    string
+	Source   string // "env", "config", "player-data.json", or ""
+}
+
+func (c *Config) IsAutoBackupOnActivate() bool {
+	return c.AutoBackupOnActivate == nil || *c.AutoBackupOnActivate
+}
+
+func (c *Config) IsAutoSyncSettingsBack() bool {
+	return c.AutoSyncSettingsBack == nil || *c.AutoSyncSettingsBack
+}
+
+func (c *Config) IsDefaultSpaceAge() bool {
+	return c.DefaultSpaceAge == nil || *c.DefaultSpaceAge
+}
+
+func (c *Config) IsAutoResolveDeps() bool {
+	return c.AutoResolveDeps == nil || *c.AutoResolveDeps
+}
+
+// DefaultConfigDir returns the config directory path (~/.config/fmm or OS equivalent).
+func DefaultConfigDir() (string, error) {
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "fmm"), nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "fmm"), nil
+}
+
+// DefaultDataDir returns the data directory path (~/.local/share/fmm or OS equivalent).
+func DefaultDataDir() (string, error) {
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+		return filepath.Join(xdg, "fmm"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "fmm"), nil
+	case "windows":
+		if appData := os.Getenv("LOCALAPPDATA"); appData != "" {
+			return filepath.Join(appData, "fmm"), nil
+		}
+		return filepath.Join(home, "AppData", "Local", "fmm"), nil
+	default:
+		return filepath.Join(home, ".local", "share", "fmm"), nil
+	}
+}
+
+// ConfigFilePath returns the path to config.json.
+func ConfigFilePath() (string, error) {
+	if custom := os.Getenv("FMM_CONFIG"); custom != "" {
+		return custom, nil
+	}
+	dir, err := DefaultConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
+}
+
+// Default returns a Config populated with sensible OS-aware and auto-detected Factorio defaults.
+func Default() (*Config, error) {
+	dataDir, err := DefaultDataDir()
+	if err != nil {
+		return nil, err
+	}
+	if customData := os.Getenv("FMM_DATA_DIR"); customData != "" {
+		dataDir = customData
+	}
+	facData := detectFactorioDataDir()
+	facBin := detectFactorioBinary()
+	facVer, _ := DetectFactorioVersion(facBin, facData)
+	if facVer == "" {
+		facVer = "2.0"
+	}
+	cfg := &Config{
+		DataDir:              dataDir,
+		FactorioDataDir:      facData,
+		FactorioBinary:       facBin,
+		FactorioVersion:      facVer,
+		CacheTTLHours:        24,
+		LinkMode:             "auto",
+		Concurrency:          6,
+		AutoBackupOnActivate: boolPtr(true),
+		AutoSyncSettingsBack: boolPtr(true),
+		DefaultSpaceAge:      boolPtr(true),
+		DefaultPortalSort:    "downloads",
+		AutoResolveDeps:      boolPtr(true),
+		Keybinds:             DefaultKeybinds(),
+	}
+	cfg.Retention.applyDefaults()
+	return cfg, nil
+}
+
+// Load reads config.json and runtime state.json from disk, filling any missing options with defaults.
+func Load() (*Config, error) {
+	cfg, err := Default()
+	if err != nil {
+		return nil, err
+	}
+	path, err := ConfigFilePath()
+	if err == nil {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			if !errors.Is(readErr, os.ErrNotExist) {
+				return nil, readErr
+			}
+		} else {
+			// Reset Keybinds before unmarshal so user overrides merge cleanly on top of defaults.
+			cfg.Keybinds = KeybindsConfig{}
+			if err := json.Unmarshal(raw, cfg); err != nil {
+				return nil, fmt.Errorf("parse config %s: %w", path, err)
+			}
+		}
+	}
+
+	if cfg.DataDir == "" {
+		if d, err := DefaultDataDir(); err == nil {
+			cfg.DataDir = d
+		}
+	}
+	if customData := os.Getenv("FMM_DATA_DIR"); customData != "" {
+		cfg.DataDir = customData
+	}
+	if cfg.FactorioDataDir == "" {
+		cfg.FactorioDataDir = detectFactorioDataDir()
+	}
+	if cfg.FactorioBinary == "" {
+		cfg.FactorioBinary = detectFactorioBinary()
+	}
+	if cfg.FactorioVersion == "" {
+		if v, _ := DetectFactorioVersion(cfg.FactorioBinary, cfg.FactorioDataDir); v != "" {
+			cfg.FactorioVersion = v
+		} else {
+			cfg.FactorioVersion = "2.0"
+		}
+	}
+	if cfg.CacheTTLHours <= 0 {
+		cfg.CacheTTLHours = 24
+	}
+	if cfg.LinkMode == "" {
+		cfg.LinkMode = "auto"
+	}
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 6
+	}
+	if cfg.DefaultPortalSort == "" {
+		cfg.DefaultPortalSort = "downloads"
+	}
+	if cfg.AutoBackupOnActivate == nil {
+		cfg.AutoBackupOnActivate = boolPtr(true)
+	}
+	if cfg.AutoSyncSettingsBack == nil {
+		cfg.AutoSyncSettingsBack = boolPtr(true)
+	}
+	if cfg.DefaultSpaceAge == nil {
+		cfg.DefaultSpaceAge = boolPtr(true)
+	}
+	if cfg.AutoResolveDeps == nil {
+		cfg.AutoResolveDeps = boolPtr(true)
+	}
+	cfg.Retention.applyDefaults()
+	cfg.Keybinds.MergeDefaults()
+
+	// Load mutable runtime state (e.g. ActivePack) from <DataDir>/state.json.
+	if st, err := cfg.loadState(); err == nil && st.ActivePack != "" {
+		cfg.ActivePack = st.ActivePack
+	}
+
+	return cfg, nil
+}
+
+// Save writes the declarative configuration to ~/.config/fmm/config.json.
+// If config.json is managed as a read-only Nix store symlink, returns a clear, helpful error.
+func (c *Config) Save() error {
+	path, err := ConfigFilePath()
+	if err != nil {
+		return err
+	}
+	if isReadOnlyNixLink(path) {
+		return fmt.Errorf("%s is managed by Nix (/nix/store) and is read-only — edit it in your NixOS/Home Manager config instead", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	// Do not clutter declarative config.json with mutable ActivePack (stored in state.json).
+	copyCfg := *c
+	copyCfg.ActivePack = ""
+	data, err := json.MarshalIndent(copyCfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return os.WriteFile(path, data, 0o600)
+}
+
+// SaveActivePack persists ActivePack to mutable <DataDir>/state.json so it works seamlessly
+// even when ~/.config/fmm/config.json is a read-only NixOS Home Manager symlink!
+func (c *Config) SaveActivePack(packID string) error {
+	c.ActivePack = packID
+	return c.saveState(RuntimeState{ActivePack: packID})
+}
+
+// StateFilePath returns the path to mutable runtime state.json.
+func (c *Config) StateFilePath() string {
+	return filepath.Join(c.DataDir, "state.json")
+}
+
+func (c *Config) loadState() (RuntimeState, error) {
+	var st RuntimeState
+	raw, err := os.ReadFile(c.StateFilePath())
+	if err != nil {
+		return st, err
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return st, err
+	}
+	return st, nil
+}
+
+func (c *Config) saveState(st RuntimeState) error {
+	p := c.StateFilePath()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+func isReadOnlyNixLink(path string) bool {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(target, "/nix/store/")
+}
+
+// EnsureDirs creates the application data directories.
+func (c *Config) EnsureDirs() error {
+	dirs := []string{
+		c.DataDir,
+		c.PacksDir(),
+		c.PoolDir(),
+		c.DownloadsDir(),
+	}
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PacksDir returns the directory containing isolated modpack folders.
+func (c *Config) PacksDir() string {
+	return filepath.Join(c.DataDir, "packs")
+}
+
+// PoolDir returns the deduplicated shared mod cache pool directory.
+func (c *Config) PoolDir() string {
+	return filepath.Join(c.DataDir, "pool")
+}
+
+// DownloadsDir returns the legacy/secondary download cache directory.
+func (c *Config) DownloadsDir() string {
+	return filepath.Join(c.DataDir, "downloads")
+}
+
+// CacheDBPath returns the path to the SQLite API cache database.
+func (c *Config) CacheDBPath() string {
+	return filepath.Join(c.DataDir, "cache.db")
+}
+
+// FactorioModsDir returns the live Factorio mods directory.
+func (c *Config) FactorioModsDir() string {
+	if c.FactorioDataDir == "" {
+		return ""
+	}
+	return filepath.Join(c.FactorioDataDir, "mods")
+}
+
+// WorkerCount returns the bounded number of worker goroutines configured.
+func (c *Config) WorkerCount() int {
+	if c.Concurrency <= 0 {
+		return 6
+	}
+	if c.Concurrency > 32 {
+		return 32
+	}
+	return c.Concurrency
+}
+
+// ResolveCredentials finds Factorio credentials from env, config, or player-data.json.
+func (c *Config) ResolveCredentials() Credentials {
+	if u, t := os.Getenv("FACTORIO_USERNAME"), os.Getenv("FACTORIO_TOKEN"); u != "" && t != "" {
+		return Credentials{Username: u, Token: t, Source: "env"}
+	}
+	if c.Username != "" && c.Token != "" {
+		return Credentials{Username: c.Username, Token: c.Token, Source: "config"}
+	}
+	if c.FactorioDataDir != "" {
+		p := filepath.Join(c.FactorioDataDir, "player-data.json")
+		if u, t, ok := readPlayerData(p); ok {
+			return Credentials{Username: u, Token: t, Source: p}
+		}
+	}
+	for _, dir := range candidateFactorioDataDirs() {
+		p := filepath.Join(dir, "player-data.json")
+		if u, t, ok := readPlayerData(p); ok {
+			return Credentials{Username: u, Token: t, Source: p}
+		}
+	}
+	return Credentials{}
+}
+
+var logVersionRegex = regexp.MustCompile(`Factorio\s+(\d+\.\d+)(?:\.\d+)?`)
+
+// BuiltinModInfo describes an official built-in mod discovered inside Factorio's data/ folder.
+type BuiltinModInfo struct {
+	Name    string
+	Title   string
+	Version string
+}
+
+// DetectFactorioInstallDataDir locates Factorio's read-only data/ folder (containing base/, space-age/, recycler/, etc.).
+func DetectFactorioInstallDataDir(factorioBinary string) string {
+	if factorioBinary == "" {
+		return ""
+	}
+	resolved := factorioBinary
+	if target, err := filepath.EvalSymlinks(factorioBinary); err == nil {
+		resolved = target
+	}
+	dir := filepath.Dir(resolved)
+	for i := 0; i < 4; i++ {
+		candidates := []string{
+			filepath.Join(dir, "data"),
+			filepath.Join(dir, "Resources", "data"),
+		}
+		for _, c := range candidates {
+			if _, err := os.Stat(filepath.Join(c, "base", "info.json")); err == nil {
+				return c
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+// DetectBuiltinMods scans Factorio's installed data/ directory for every built-in/DLC mod
+// (such as base, elevated-rails, quality, recycler, space-age, or any future official mods).
+func DetectBuiltinMods(factorioBinary string) []BuiltinModInfo {
+	dataDir := DetectFactorioInstallDataDir(factorioBinary)
+	if dataDir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return nil
+	}
+	var out []BuiltinModInfo
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		infoPath := filepath.Join(dataDir, entry.Name(), "info.json")
+		raw, err := os.ReadFile(infoPath)
+		if err != nil {
+			continue
+		}
+		var info struct {
+			Name    string `json:"name"`
+			Title   string `json:"title"`
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(raw, &info); err != nil {
+			continue
+		}
+		name := strings.TrimSpace(info.Name)
+		if name == "" {
+			name = entry.Name()
+		}
+		title := strings.TrimSpace(info.Title)
+		if title == "" {
+			title = name
+		}
+		out = append(out, BuiltinModInfo{
+			Name:    name,
+			Title:   title,
+			Version: strings.TrimSpace(info.Version),
+		})
+	}
+	return out
+}
+
+// DetectFactorioVersion auto-detects the installed Factorio major.minor version (e.g. "2.1")
+// by checking base/info.json near the Factorio binary, factorio-current.log, or `factorio --version`.
+func DetectFactorioVersion(factorioBinary, factorioDataDir string) (version string, source string) {
+	if dataDir := DetectFactorioInstallDataDir(factorioBinary); dataDir != "" {
+		p := filepath.Join(dataDir, "base", "info.json")
+		if mm, ok := readBaseInfoMajorMinor(p); ok {
+			return mm, p
+		}
+	}
+
+	logDirs := []string{}
+	if factorioDataDir != "" {
+		logDirs = append(logDirs, factorioDataDir)
+	}
+	logDirs = append(logDirs, candidateFactorioDataDirs()...)
+	for _, d := range logDirs {
+		logPath := filepath.Join(d, "factorio-current.log")
+		if mm, ok := readLogMajorMinor(logPath); ok {
+			return mm, logPath
+		}
+	}
+
+	if factorioBinary != "" {
+		if _, err := os.Stat(factorioBinary); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, factorioBinary, "--version").CombinedOutput()
+			if err == nil {
+				if m := logVersionRegex.FindSubmatch(out); len(m) == 2 {
+					return string(m[1]), "factorio --version"
+				}
+			}
+		}
+	}
+
+	return "", ""
+}
+
+func readBaseInfoMajorMinor(infoPath string) (string, bool) {
+	raw, err := os.ReadFile(infoPath)
+	if err != nil {
+		return "", false
+	}
+	var info struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return "", false
+	}
+	return extractMajorMinor(info.Version)
+}
+
+func readLogMajorMinor(logPath string) (string, bool) {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	if n <= 0 {
+		return "", false
+	}
+	if m := logVersionRegex.FindSubmatch(buf[:n]); len(m) == 2 {
+		return string(m[1]), true
+	}
+	return "", false
+}
+
+func extractMajorMinor(ver string) (string, bool) {
+	parts := strings.Split(strings.TrimSpace(ver), ".")
+	if len(parts) < 2 {
+		return "", false
+	}
+	return parts[0] + "." + parts[1], true
+}
+
+func readPlayerData(path string) (string, string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	var pd struct {
+		ServiceUsername string `json:"service-username"`
+		ServiceToken    string `json:"service-token"`
+	}
+	if err := json.Unmarshal(raw, &pd); err != nil {
+		return "", "", false
+	}
+	u := strings.TrimSpace(pd.ServiceUsername)
+	t := strings.TrimSpace(pd.ServiceToken)
+	if u == "" || t == "" {
+		return "", "", false
+	}
+	return u, t, true
+}
+
+func candidateFactorioDataDirs() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			filepath.Join(home, "Library", "Application Support", "factorio"),
+		}
+	case "windows":
+		var dirs []string
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			dirs = append(dirs, filepath.Join(appData, "Factorio"))
+		}
+		if home != "" {
+			dirs = append(dirs, filepath.Join(home, "AppData", "Roaming", "Factorio"))
+		}
+		return dirs
+	default:
+		return []string{
+			filepath.Join(home, ".factorio"),
+			filepath.Join(home, ".var", "app", "com.valvesoftware.Steam", ".factorio"),
+			filepath.Join(home, ".local", "share", "factorio"),
+		}
+	}
+}
+
+func detectFactorioDataDir() string {
+	candidates := candidateFactorioDataDirs()
+	for _, dir := range candidates {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return dir
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return ""
+}
+
+var steamVDFPathRegex = regexp.MustCompile(`"path"\s+"([^"]+)"`)
+
+func detectSteamLibraryPaths(vdfPath string) []string {
+	raw, err := os.ReadFile(vdfPath)
+	if err != nil {
+		return nil
+	}
+	matches := steamVDFPathRegex.FindAllSubmatch(raw, -1)
+	var out []string
+	for _, m := range matches {
+		if len(m) == 2 {
+			p := strings.ReplaceAll(string(m[1]), `\\`, `\`)
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func detectFactorioBinary() string {
+	binName := "factorio"
+	if runtime.GOOS == "windows" {
+		binName = "factorio.exe"
+	}
+	if p, err := exec.LookPath(binName); err == nil {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{
+			filepath.Join(home, "Library", "Application Support", "Steam", "steamapps", "common", "Factorio", "factorio.app", "Contents", "MacOS", "factorio"),
+			"/Applications/factorio.app/Contents/MacOS/factorio",
+			"/Applications/Factorio.app/Contents/MacOS/factorio",
+			filepath.Join(home, "Applications", "factorio.app", "Contents", "MacOS", "factorio"),
+			filepath.Join(home, "Applications", "Factorio.app", "Contents", "MacOS", "factorio"),
+		}
+		for _, lib := range detectSteamLibraryPaths(filepath.Join(home, "Library", "Application Support", "Steam", "steamapps", "libraryfolders.vdf")) {
+			candidates = append(candidates,
+				filepath.Join(lib, "steamapps", "common", "Factorio", "factorio.app", "Contents", "MacOS", "factorio"),
+				filepath.Join(lib, "steamapps", "common", "Factorio", "Factorio.app", "Contents", "MacOS", "factorio"),
+			)
+		}
+	case "windows":
+		candidates = []string{
+			`C:\Program Files (x86)\Steam\steamapps\common\Factorio\bin\x64\factorio.exe`,
+			`C:\Program Files\Steam\steamapps\common\Factorio\bin\x64\factorio.exe`,
+			`C:\Program Files\Factorio\bin\x64\factorio.exe`,
+			`D:\SteamLibrary\steamapps\common\Factorio\bin\x64\factorio.exe`,
+			`E:\SteamLibrary\steamapps\common\Factorio\bin\x64\factorio.exe`,
+		}
+		if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
+			candidates = append(candidates, filepath.Join(localApp, "Programs", "Factorio", "bin", "x64", "factorio.exe"))
+		}
+		for _, lib := range detectSteamLibraryPaths(`C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf`) {
+			candidates = append(candidates, filepath.Join(lib, "steamapps", "common", "Factorio", "bin", "x64", "factorio.exe"))
+		}
+	default:
+		candidates = []string{
+			filepath.Join(home, ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			filepath.Join(home, ".steam", "steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			filepath.Join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			"/usr/bin/factorio",
+		}
+		for _, lib := range detectSteamLibraryPaths(filepath.Join(home, ".local", "share", "Steam", "steamapps", "libraryfolders.vdf")) {
+			candidates = append(candidates, filepath.Join(lib, "steamapps", "common", "Factorio", "bin", "x64", "factorio"))
+		}
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}

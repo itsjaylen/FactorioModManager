@@ -1,0 +1,167 @@
+{
+  description = "FMM — Prism-style Factorio ModPack Manager with cached Mod Portal API, CoW snapshots, retention rollbacks, and configurable keybinds";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  };
+
+  outputs = { self, nixpkgs }:
+    let
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+
+      mkPackage = pkgs:
+        pkgs.buildGoModule {
+          pname = "fmm";
+          version = "0.1.0";
+          src = ./.;
+          subPackages = [ "cmd/fmm" ];
+
+          # Pure Go (modernc.org/sqlite requires no CGO).
+          env.CGO_ENABLED = 0;
+
+          # Run `nix build` once and replace with the computed sha256 if dependencies change.
+          vendorHash = "sha256-vVlFaAyPmLgm4R3IVC2kEIOJS+oQmwFSOMabTLZrUoI=";
+
+          ldflags = [
+            "-s"
+            "-w"
+          ];
+
+          meta = with pkgs.lib; {
+            description = "Prism-style external Factorio ModPack Manager (TUI + CLI)";
+            mainProgram = "fmm";
+            license = licenses.mit;
+            platforms = platforms.unix;
+          };
+        };
+    in
+    {
+      packages = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          fmm = mkPackage pkgs;
+        in
+        {
+          inherit fmm;
+          default = fmm;
+        });
+
+      overlays.default = final: prev: {
+        fmm = mkPackage final;
+      };
+
+      # NixOS system-wide module:
+      #   imports = [ inputs.fmm.nixosModules.default ];
+      #   programs.fmm.enable = true;
+      nixosModules.default = { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.fmm;
+        in
+        {
+          options.programs.fmm = {
+            enable = lib.mkEnableOption "Factorio ModPack Manager (fmm)";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm;
+              description = "The fmm package to install.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            environment.systemPackages = [ cfg.package ];
+          };
+        };
+
+      # Home Manager module:
+      #   imports = [ inputs.fmm.homeManagerModules.default ];
+      #   programs.fmm = {
+      #     enable = true;
+      #     settings = {
+      #       factorio_version = "2.1";
+      #       link_mode = "reflink"; # auto | symlink | hardlink | reflink | copy
+      #       concurrency = 8;
+      #       retention = {
+      #         enabled = true;
+      #         days = 30;
+      #         max_versions_per_mod = 5;
+      #         max_snapshots = 15;
+      #         auto_snapshot_on_update = true;
+      #       };
+      #     };
+      #     keybinds = {
+      #       quit = [ "q" "ctrl+c" ];
+      #       launch_pack = [ "L" ];
+      #       rollback_mod = [ "b" ];
+      #       snapshot_pack = [ "s" ];
+      #     };
+      #   };
+      homeManagerModules.default = { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.fmm;
+          jsonFormat = pkgs.formats.json { };
+          mergedSettings =
+            cfg.settings
+            // lib.optionalAttrs (cfg.keybinds != { }) {
+              keybinds = (cfg.settings.keybinds or { }) // cfg.keybinds;
+            };
+        in
+        {
+          options.programs.fmm = {
+            enable = lib.mkEnableOption "Factorio ModPack Manager (fmm)";
+
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm;
+              description = "The fmm package to install.";
+            };
+
+            settings = lib.mkOption {
+              type = jsonFormat.type;
+              default = { };
+              description = ''
+                Declarative configuration written to ~/.config/fmm/config.json.
+                Runtime state (such as active_pack) is stored separately in ~/.local/share/fmm/state.json
+                so this Nix-managed config file can remain read-only.
+              '';
+            };
+
+            keybinds = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+              default = { };
+              description = ''
+                Custom TUI keybindings merged into ~/.config/fmm/config.json under "keybinds".
+                Run `fmm config keybinds` to see all available action names.
+              '';
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            home.packages = [ cfg.package ];
+
+            xdg.configFile."fmm/config.json" = lib.mkIf (mergedSettings != { }) {
+              source = jsonFormat.generate "fmm-config.json" mergedSettings;
+            };
+          };
+        };
+
+      devShells = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              go
+              gopls
+              gotools
+            ];
+          };
+        });
+    };
+}
