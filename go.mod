@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.3.4
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/spf13/cobra v1.9.1
-	golang.org/x/sys v0.31.0
+	golang.org/x/sys v0.44.0
 	modernc.org/sqlite v1.37.0
 )
 
