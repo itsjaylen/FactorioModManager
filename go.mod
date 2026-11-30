@@ -1,6 +1,6 @@
 module github.com/jaylen/factorio-modpackmanager
 
-go 1.24
+go 1.27.4
 
 require (
 	github.com/charmbracelet/bubbles v0.20.0
