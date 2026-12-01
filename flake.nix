@@ -26,7 +26,7 @@
           env.CGO_ENABLED = 0;
 
           # Run `nix build` once and replace with the computed sha256 if dependencies change.
-          vendorHash = "sha256-vVlFaAyPmLgm4R3IVC2kEIOJS+oQmwFSOMabTLZrUoI=";
+          vendorHash = "sha256-GBsvKjVcuzi9KtK6Jk42vGMRIV6rVJshDXynjrrHiSU=";
 
           ldflags = [
             "-s"
