@@ -101,6 +101,16 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `state.js
         auto_snapshot_on_update = true;
         auto_prune = false;
       };
+      compression = {
+        enabled = true;
+        mode = "auto"; # auto | zip | oxipng | off
+        level = 2;     # 1-6 (oxipng effort)
+        min_size_mb = 1;
+        min_savings_percent = 2;
+        auto_optimize_on_ingest = false;
+        cold_dedup = true;
+        auto_cold_dedup = false;
+      };
     };
     keybinds = {
       quit = [ "q" "ctrl+c" ];
@@ -203,6 +213,16 @@ Or edit `config.json` directly — you only need to include the fields/keybinds 
     "auto_snapshot_on_update": true,
     "auto_prune": false
   },
+  "compression": {
+    "enabled": true,
+    "mode": "auto",
+    "level": 2,
+    "min_size_mb": 1,
+    "min_savings_percent": 2,
+    "auto_optimize_on_ingest": false,
+    "cold_dedup": true,
+    "auto_cold_dedup": false
+  },
   "keybinds": {
     "launch_pack": ["P", "ctrl+l"],
     "rollback_mod": ["b"],
@@ -210,6 +230,75 @@ Or edit `config.json` directly — you only need to include the fields/keybinds 
   }
 }
 ```
+
+### Complete Configuration Reference
+
+> **Tip:** In `config.json` and Nix Home Manager (`programs.fmm.settings`), `retention`, `compression`, and `keybinds` are **nested objects/attrsets** (using `snake_case`). In the CLI (`fmm config set <key> <value>`), they use flat `kebab-case` keys.
+
+#### Core Options
+
+| JSON / Nix (`settings.*`) | CLI (`fmm config set`) | Default | Description |
+|---|---|---|---|
+| `data_dir` | `data-dir` | OS data dir (`~/.local/share/fmm`) | Where FMM stores modpacks, the Mod Cache Pool (`pool/`), SQLite `cache.db`, and mutable `state.json`. |
+| `factorio_data_dir` | `factorio-data-dir` | Auto-detected (`~/.factorio`, `~/Library/Application Support/factorio`, `%APPDATA%\Factorio`) | Factorio user data directory containing `mods/` and `player-data.json`. |
+| `factorio_binary` | `factorio-binary` | Auto-detected (Steam, `.app`, PATH) | Path to the Factorio executable used by `fmm pack launch` and built-in DLC detection. |
+| `factorio_version` | `factorio-version` | Auto-detected (fallback `"2.0"`) | Default target Factorio major.minor version (e.g. `"2.1"`) for new packs and portal searches. |
+| `username` | `username` | Auto-read from `player-data.json` | Factorio Mod Portal username for downloading mods. |
+| `token` | `token` | Auto-read from `player-data.json` | Factorio Mod Portal service token for downloading mods. |
+| `cache_ttl_hours` | `cache-ttl-hours` | `24` | Hours before the local SQLite Mod Portal API cache is considered stale. |
+| `link_mode` | `link-mode` | `"auto"` | How pooled `.zip`s and activated packs are linked: `auto`, `reflink` (CoW), `hardlink`, `symlink`, or `copy`. |
+| `concurrency` | `workers` | `6` | Parallel worker count (`1`–`32`) for downloads, imports, snapshots, update checks, and optimization. |
+| `auto_backup_on_activate` | `auto-backup` | `true` | Automatically back up an existing non-FMM Factorio `mods/` directory before activating a pack. |
+| `auto_sync_settings_back` | `auto-sync-settings` | `true` | In `copy` link mode, copy edited `mod-settings.dat` back from Factorio's live `mods/` before switching packs. |
+| `default_space_age` | `default-space-age` | `true` | Enable Space Age DLC built-ins (`space-age`, `quality`, `elevated-rails`) by default on newly created packs. |
+| `default_portal_sort` | `default-portal-sort` | `"downloads"` | Default sort order in the Portal browser: `downloads`, `updated`, `score`, or `name`. |
+| `auto_resolve_deps` | `auto-resolve-deps` | `true` | Automatically resolve and install transitive dependencies when installing mods. |
+
+#### Retention & Snapshot Options (`settings.retention.*`)
+
+| JSON / Nix (`retention.*`) | CLI (`fmm config set`) | Default | Description |
+|---|---|---|---|
+| `enabled` | `retention-enabled` | `true` | Retain superseded mod versions in `pool/` so you can roll back individual mods instantaneously. |
+| `days` | `retention-days` | `30` | Days to protect superseded versions from `fmm pool prune`. |
+| `max_versions_per_mod` | `retention-max-versions` | `5` | Maximum historical versions tracked per mod in each pack's rollback history. |
+| `max_snapshots` | `retention-max-snapshots` | `15` | Maximum CoW snapshots retained per pack (oldest are trimmed automatically). |
+| `auto_snapshot_on_update` | `retention-auto-snapshot` | `true` | Automatically take a `pre-update` CoW snapshot before `fmm pack update` modifies a pack. |
+| `auto_prune` | `retention-auto-prune` | `false` | Automatically prune expired unreferenced pool zips after `pack update`. |
+
+#### Lossless Compression & Cold Dedup Options (`settings.compression.*`)
+
+| JSON / Nix (`compression.*`) | CLI (`fmm config set`) | Default | Description |
+|---|---|---|---|
+| `enabled` | `compression-enabled` | `true` | Master toggle for lossless archive optimization and cold version deduplication. |
+| `mode` | `compression-mode` | `"auto"` | `auto` (lossless `oxipng` PNG optimization if available, else pure-Go `DEFLATE-9`), `zip` (pure-Go `DEFLATE-9` only), `oxipng` (require `oxipng`), or `off`. |
+| `level` | `compression-level` | `2` | `oxipng` optimization effort `1`–`6` (`2` is fast & effective; `4`–`6` squeeze extra % on large graphics packs at higher CPU cost). |
+| `min_size_mb` | `compression-min-size-mb` | `1` | Skip optimizing/deduplicating archives smaller than this size in MiB. |
+| `min_savings_percent` | `compression-min-savings` | `2` | Only replace an archive if at least this percentage (`1`–`90`) is saved; archives never grow. |
+| `auto_optimize_on_ingest` | `compression-auto-optimize` | `false` | Automatically run lossless optimization right after downloading a new mod zip (otherwise run manually via `fmm pool optimize`). |
+| `cold_dedup` | `compression-cold-dedup` | `true` | Deduplicate shared inner files (sprites/audio/scripts) across ≥2 inactive/retained versions into `pool/blobs/` (materializes transparently on rollback/restore). |
+| `auto_cold_dedup` | `compression-auto-dedup` | `false` | Automatically run cold file-level dedup on superseded inactive versions after `pack update`. |
+| `oxipng_path` | `compression-oxipng-path` | `""` (auto-detected) | Optional explicit path to `oxipng`. The Nix flake wraps `fmm` with `pkgs.oxipng` automatically. |
+
+#### TUI Keybind Actions (`settings.keybinds.*` / `programs.fmm.keybinds.*`)
+
+Each action accepts an array of key strings (e.g. `["q", "ctrl+c"]`, `[" ", "enter"]`; `"space"` is accepted as an alias for `" "`):
+- **Global**: `quit` (`q`, `ctrl+c`), `help` (`?`), `switch_pane` (`tab`), `tab_prev` (`[`), `tab_next` (`]`), `tab_installed` (`1`), `tab_portal` (`2`), `tab_health` (`3`), `tab_settings` (`4`)
+- **Navigation**: `up` (`k`, `up`), `down` (`j`, `down`), `left` (`h`, `left`), `right` (`l`, `right`), `filter` (`/`)
+- **Packs Pane**: `new_pack` (`n`), `clone_pack` (`c`), `import` (`i`), `export` (`e`), `activate_pack` (`a`), `launch_pack` (`L`), `delete_pack` (`d`, `x`), `snapshot_pack` (`s`), `refresh` (`r`)
+- **Installed Mods Tab**: `toggle_mod` (` `, `enter`), `add_local` (`a`), `update_mods` (`u`), `fix_deps` (`f`), `rollback_mod` (`b`), `remove_mod` (`d`, `x`)
+- **Portal Browser Tab**: `install_mod` (`enter`, `i`), `sync_portal` (`S`), `cycle_sort` (`s`)
+- **Settings Tab**: `edit_setting` (` `, `enter`), `cycle_scope` (`s`), `reset_setting` (`d`, `x`)
+
+#### Environment Variables
+
+| Variable | Description |
+|---|---|
+| `FMM_CONFIG` | Override path to `config.json`. |
+| `FMM_DATA_DIR` | Override `data_dir` (packs, pool, SQLite cache, and `state.json`). |
+| `FACTORIO_USERNAME` | Override Factorio Mod Portal username (takes priority over `config.json` and `player-data.json`). |
+| `FACTORIO_TOKEN` | Override Factorio Mod Portal service token (takes priority over `config.json` and `player-data.json`). |
+| `XDG_CONFIG_HOME` | Standard XDG config base directory (defaults to `~/.config` on Linux). |
+| `XDG_DATA_HOME` | Standard XDG data base directory (defaults to `~/.local/share` on Linux). |
 
 ---
 
