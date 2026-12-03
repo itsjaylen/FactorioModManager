@@ -88,6 +88,47 @@ type importDoneMsg struct {
 	err     error
 }
 
+type progressUpdateMsg struct {
+	done  int
+	total int
+	item  string
+}
+
+type snapshotCreatedMsg struct {
+	snap *pack.Snapshot
+	err  error
+}
+
+type snapshotRestoredMsg struct {
+	snapID string
+	mf     *pack.Manifest
+	warns  []string
+	err    error
+}
+
+type importDirDoneMsg struct {
+	mf    *pack.Manifest
+	warns []string
+	err   error
+}
+
+type cloneDoneMsg struct {
+	mf  *pack.Manifest
+	err error
+}
+
+type exportDoneMsg struct {
+	packName string
+	outPath  string
+	err      error
+}
+
+type activateDoneMsg struct {
+	packName string
+	backup   string
+	err      error
+}
+
 // Model is the main Bubble Tea model for FMM.
 type Model struct {
 	mgr    *pack.Manager
@@ -150,12 +191,74 @@ type Model struct {
 	modalTarget  string
 	modalErrText string
 
-	// Background activity & status
-	busy      bool
-	busyLabel string
-	spinner   spinner.Model
-	statusMsg string
-	statusLvl statusLevel
+	// Background activity, live progress bar & status
+	busy          bool
+	busyLabel     string
+	progressWidth int
+	progressCh    chan progressUpdateMsg
+	progressDone  int
+	progressTotal int
+	progressItem  string
+	spinner       spinner.Model
+	statusMsg     string
+	statusLvl     statusLevel
+}
+
+func listenProgressCmd(ch <-chan progressUpdateMsg) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return msg
+	}
+}
+
+func sendProgress(ch chan progressUpdateMsg, done, total int, item string) {
+	if ch == nil {
+		return
+	}
+	msg := progressUpdateMsg{done: done, total: total, item: item}
+	select {
+	case ch <- msg:
+	default:
+		// Drop stale frame and enqueue latest so background workers never block on UI!
+		select {
+		case <-ch:
+		default:
+		}
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
+}
+
+func (m *Model) beginBusy(label string) {
+	m.busy = true
+	m.busyLabel = label
+	m.progressDone = 0
+	m.progressTotal = 0
+	m.progressItem = ""
+	// Drain any leftover stale progress updates from previous task.
+	for {
+		select {
+		case <-m.progressCh:
+		default:
+			return
+		}
+	}
+}
+
+func (m *Model) endBusy() {
+	m.busy = false
+	m.busyLabel = ""
+	m.progressDone = 0
+	m.progressTotal = 0
+	m.progressItem = ""
 }
 
 // Run launches the interactive FMM TUI.
@@ -207,6 +310,8 @@ func NewModel(mgr *pack.Manager) Model {
 		settingsFilter: settingsFilter,
 		modalInput1:    m1,
 		modalInput2:    m2,
+		progressWidth:  24,
+		progressCh:     make(chan progressUpdateMsg, 32),
 		spinner:        sp,
 		statusMsg:      "Welcome to FMM! Press ? for keybindings, n to create a modpack, S in Portal tab to sync cache.",
 		statusLvl:      statusInfo,
@@ -387,6 +492,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.portalInput.Width = inputW
 		m.modFilter.Width = inputW
 		m.settingsFilter.Width = inputW
+		m.progressWidth = max(14, min(32, m.width/4))
 		return m, nil
 
 	case spinner.TickMsg:
@@ -394,8 +500,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
 
+	case progressUpdateMsg:
+		if m.busy {
+			m.progressDone = msg.done
+			m.progressTotal = msg.total
+			m.progressItem = msg.item
+			return m, listenProgressCmd(m.progressCh)
+		}
+		return m, nil
+
 	case catalogSyncedMsg:
-		m.busy = false
+		m.endBusy()
 		if msg.err != nil {
 			m.setStatus(statusErr, "Portal sync failed: "+msg.err.Error())
 		} else if msg.fetched {
@@ -408,7 +523,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case installDoneMsg:
-		m.busy = false
+		m.endBusy()
 		if msg.err != nil {
 			m.setStatus(statusErr, fmt.Sprintf("Install %s failed: %v", msg.modName, msg.err))
 		} else {
@@ -440,7 +555,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case updateDoneMsg:
-		m.busy = false
+		m.endBusy()
 		if msg.err != nil {
 			m.setStatus(statusErr, "Update failed: "+msg.err.Error())
 		} else {
@@ -460,7 +575,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case importDoneMsg:
-		m.busy = false
+		m.endBusy()
 		if msg.err != nil {
 			m.setStatus(statusErr, "Import failed: "+msg.err.Error())
 		} else {
@@ -473,7 +588,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setStatus(statusSuccess, msgText)
 			}
 			m.reloadAll()
-			// Select newly imported pack.
 			for i, p := range m.packs {
 				if p.ID == msg.summary.Manifest.ID {
 					m.packCursor = i
@@ -482,6 +596,79 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		return m, nil
+
+	case snapshotCreatedMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Snapshot failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Created snapshot %s (%d mods, %d CoW-cloned files)",
+				msg.snap.ID, msg.snap.ModCount, msg.snap.CoWFiles))
+			m.reloadAll()
+		}
+		return m, nil
+
+	case snapshotRestoredMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Restore snapshot failed: "+msg.err.Error())
+		} else if len(msg.warns) > 0 {
+			m.setStatus(statusWarn, fmt.Sprintf("Restored snapshot %s (%d warnings)", msg.snapID, len(msg.warns)))
+			m.reloadAll()
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Restored snapshot %s (%s)!", msg.snapID, msg.mf.Name))
+			m.reloadAll()
+		}
+		return m, nil
+
+	case importDirDoneMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Import dir failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Imported %d entries into %q (Factorio %s, %d warnings)",
+				len(msg.mf.Mods), msg.mf.Name, msg.mf.FactorioVersion, len(msg.warns)))
+			m.reloadAll()
+			for i, p := range m.packs {
+				if p.ID == msg.mf.ID {
+					m.packCursor = i
+					m.reloadCurrentPack()
+					break
+				}
+			}
+		}
+		return m, nil
+
+	case cloneDoneMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Clone failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Cloned pack into %q.", msg.mf.Name))
+			m.reloadAll()
+		}
+		return m, nil
+
+	case exportDoneMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Export failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Exported %q to %s", msg.packName, msg.outPath))
+		}
+		return m, nil
+
+	case activateDoneMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Activate failed: "+msg.err.Error())
+		} else if msg.backup != "" {
+			m.setStatus(statusSuccess, fmt.Sprintf("Activated %q! Existing Factorio mods backed up to %s", msg.packName, msg.backup))
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Activated %q -> %s", msg.packName, m.mgr.Config.FactorioModsDir()))
+		}
+		m.reloadAll()
 		return m, nil
 
 	case tea.KeyMsg:
@@ -656,16 +843,13 @@ func (m Model) handlePacksKey(k string) (tea.Model, tea.Cmd) {
 			m.openSnapshotsModal()
 		}
 	case config.MatchesKey(k, kb.ActivatePack):
-		if m.currentMF != nil {
-			backup, err := m.mgr.ActivatePack(m.currentMF.ID)
-			if err != nil {
-				m.setStatus(statusErr, "Activate failed: "+err.Error())
-			} else if backup != "" {
-				m.setStatus(statusSuccess, fmt.Sprintf("Activated %q! Existing Factorio mods backed up to %s", m.currentMF.Name, backup))
-			} else {
-				m.setStatus(statusSuccess, fmt.Sprintf("Activated %q -> %s", m.currentMF.Name, m.mgr.Config.FactorioModsDir()))
+		if m.currentMF != nil && !m.busy {
+			packID, packName := m.currentMF.ID, m.currentMF.Name
+			m.beginBusy(fmt.Sprintf("Activating %s...", packName))
+			return m, func() tea.Msg {
+				backup, err := m.mgr.ActivatePack(packID)
+				return activateDoneMsg{packName: packName, backup: backup, err: err}
 			}
-			m.reloadAll()
 		}
 	case config.MatchesKey(k, kb.LaunchPack):
 		if m.currentMF != nil {
@@ -747,12 +931,19 @@ func (m Model) handleInstalledModsKey(k string) (tea.Model, tea.Cmd) {
 	case config.MatchesKey(k, kb.UpdateMods):
 		if m.currentMF != nil && !m.busy {
 			packID := m.currentMF.ID
-			m.busy = true
-			m.busyLabel = "Snapshotting & updating portal mods (skipping local mods)..."
-			return m, func() tea.Msg {
-				statuses, updated, err := m.mgr.UpdateMods(context.Background(), packID, nil)
-				return updateDoneMsg{updated: updated, statuses: statuses, err: err}
-			}
+			ch := m.progressCh
+			m.beginBusy("Updating portal mods")
+			return m, tea.Batch(
+				listenProgressCmd(ch),
+				func() tea.Msg {
+					statuses, updated, err := m.mgr.UpdateMods(context.Background(), packID, func(modName string, dl, tot int64) {
+						if tot > 0 {
+							sendProgress(ch, int(dl/1024), int(tot/1024), modName)
+						}
+					})
+					return updateDoneMsg{updated: updated, statuses: statuses, err: err}
+				},
+			)
 		}
 	case config.MatchesKey(k, kb.FixDeps):
 		if m.currentMF != nil && !m.busy {
@@ -797,8 +988,7 @@ func (m Model) handlePortalKey(k string) (tea.Model, tea.Cmd) {
 			if m.currentMF != nil && m.currentMF.FactorioVersion != "" {
 				fv = m.currentMF.FactorioVersion
 			}
-			m.busy = true
-			m.busyLabel = fmt.Sprintf("Syncing Factorio %s Mod Portal catalog to SQLite cache...", fv)
+			m.beginBusy(fmt.Sprintf("Syncing Factorio %s Mod Portal catalog...", fv))
 			return m, func() tea.Msg {
 				count, fetched, err := m.mgr.Portal.SyncCatalog(context.Background(), fv, true)
 				return catalogSyncedMsg{count: count, fetched: fetched, err: err}
@@ -813,12 +1003,19 @@ func (m Model) handlePortalKey(k string) (tea.Model, tea.Cmd) {
 			mod := m.portalMods[m.portalCursor]
 			packID := m.currentMF.ID
 			resolveDeps := m.mgr.Config.IsAutoResolveDeps()
-			m.busy = true
-			m.busyLabel = fmt.Sprintf("Resolving dependencies & installing %s...", mod.Name)
-			return m, func() tea.Msg {
-				res, err := m.mgr.InstallMods(context.Background(), packID, []string{mod.Name}, nil, resolveDeps, nil)
-				return installDoneMsg{modName: mod.Name, res: res, err: err}
-			}
+			ch := m.progressCh
+			m.beginBusy(fmt.Sprintf("Installing %s", mod.Name))
+			return m, tea.Batch(
+				listenProgressCmd(ch),
+				func() tea.Msg {
+					res, err := m.mgr.InstallMods(context.Background(), packID, []string{mod.Name}, nil, resolveDeps, func(modName string, dl, tot int64) {
+						if tot > 0 {
+							sendProgress(ch, int(dl/1024), int(tot/1024), modName)
+						}
+					})
+					return installDoneMsg{modName: mod.Name, res: res, err: err}
+				},
+			)
 		}
 	}
 	return m, nil
@@ -921,12 +1118,19 @@ func (m Model) handleSettingsKey(k string) (tea.Model, tea.Cmd) {
 
 func (m Model) startFixDeps() (tea.Model, tea.Cmd) {
 	packID := m.currentMF.ID
-	m.busy = true
-	m.busyLabel = "Auto-fixing dependencies (enabling & fetching missing portal deps)..."
-	return m, func() tea.Msg {
-		res, err := m.mgr.FixDependencies(context.Background(), packID, nil)
-		return installDoneMsg{modName: "dependencies", res: res, err: err}
-	}
+	ch := m.progressCh
+	m.beginBusy("Auto-fixing dependencies")
+	return m, tea.Batch(
+		listenProgressCmd(ch),
+		func() tea.Msg {
+			res, err := m.mgr.FixDependencies(context.Background(), packID, func(modName string, dl, tot int64) {
+				if tot > 0 {
+					sendProgress(ch, int(dl/1024), int(tot/1024), modName)
+				}
+			})
+			return installDoneMsg{modName: "dependencies", res: res, err: err}
+		},
+	)
 }
 
 // --- Modal helpers ---
@@ -1118,15 +1322,18 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.modalErrText = "Target name is required."
 				return m, nil
 			}
-			mf, err := m.mgr.ClonePack(m.currentMF.ID, dst)
-			if err != nil {
-				m.modalErrText = err.Error()
+			if m.busy {
+				m.modalErrText = "Busy — wait for current task to finish."
 				return m, nil
 			}
+			srcID := m.currentMF.ID
 			m.modal = modalNone
-			m.setStatus(statusSuccess, fmt.Sprintf("Cloned pack into %q.", mf.Name))
-			m.reloadAll()
-			return m, nil
+			m.modalInput1.Blur()
+			m.beginBusy(fmt.Sprintf("Cloning %s -> %s...", srcID, dst))
+			return m, func() tea.Msg {
+				mf, err := m.mgr.ClonePack(srcID, dst)
+				return cloneDoneMsg{mf: mf, err: err}
+			}
 		}
 		var cmd tea.Cmd
 		m.modalInput1, cmd = m.modalInput1.Update(msg)
@@ -1191,26 +1398,37 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.modal = modalNone
+			m.modalInput1.Blur()
+			m.modalInput2.Blur()
+			ch := m.progressCh
 			if st.IsDir() {
 				if name == "" {
 					name = "imported-factorio-mods"
 				}
-				mf, warns, err := m.mgr.ImportModsDir(name, src, "")
-				if err != nil {
-					m.setStatus(statusErr, "Import dir failed: "+err.Error())
-				} else {
-					m.setStatus(statusSuccess, fmt.Sprintf("Imported %d mods into %q (Factorio %s, %d warnings)", len(mf.Mods), mf.Name, mf.FactorioVersion, len(warns)))
-					m.reloadAll()
-				}
-				return m, nil
+				m.beginBusy(fmt.Sprintf("Importing %s", name))
+				return m, tea.Batch(
+					listenProgressCmd(ch),
+					func() tea.Msg {
+						mf, warns, err := m.mgr.ImportModsDirWithProgress(name, src, "", func(done, total int, item string) {
+							sendProgress(ch, done, total, item)
+						})
+						return importDirDoneMsg{mf: mf, warns: warns, err: err}
+					},
+				)
 			}
 			dl := m.modalToggle
-			m.busy = true
-			m.busyLabel = fmt.Sprintf("Importing %s...", filepath.Base(src))
-			return m, func() tea.Msg {
-				summary, err := m.mgr.ImportPack(context.Background(), src, name, dl, nil)
-				return importDoneMsg{summary: summary, err: err}
-			}
+			m.beginBusy(fmt.Sprintf("Importing %s", filepath.Base(src)))
+			return m, tea.Batch(
+				listenProgressCmd(ch),
+				func() tea.Msg {
+					summary, err := m.mgr.ImportPack(context.Background(), src, name, dl, func(modName string, dlBytes, totBytes int64) {
+						if totBytes > 0 {
+							sendProgress(ch, int(dlBytes/1024), int(totBytes/1024), modName)
+						}
+					})
+					return importDoneMsg{summary: summary, err: err}
+				},
+			)
 		}
 		var cmd tea.Cmd
 		if m.modalFocus == 0 {
@@ -1240,19 +1458,24 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.modalErrText = "Output path is required."
 				return m, nil
 			}
-			var err error
-			if strings.HasSuffix(strings.ToLower(out), ".json") {
-				err = m.mgr.ExportJSON(m.currentMF.ID, out)
-			} else {
-				err = m.mgr.ExportBundle(m.currentMF.ID, out, m.modalToggle)
-			}
-			if err != nil {
-				m.modalErrText = err.Error()
+			if m.busy {
+				m.modalErrText = "Busy — wait for current task to finish."
 				return m, nil
 			}
+			packID, packName := m.currentMF.ID, m.currentMF.Name
+			incLocal := m.modalToggle
 			m.modal = modalNone
-			m.setStatus(statusSuccess, fmt.Sprintf("Exported %q to %s", m.currentMF.Name, out))
-			return m, nil
+			m.modalInput1.Blur()
+			m.beginBusy(fmt.Sprintf("Exporting %s...", packName))
+			return m, func() tea.Msg {
+				var err error
+				if strings.HasSuffix(strings.ToLower(out), ".json") {
+					err = m.mgr.ExportJSON(packID, out)
+				} else {
+					err = m.mgr.ExportBundle(packID, out, incLocal)
+				}
+				return exportDoneMsg{packName: packName, outPath: out, err: err}
+			}
 		}
 		var cmd tea.Cmd
 		if m.modalFocus == 0 {
@@ -1313,18 +1536,26 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case modalSnapshots:
 		if m.snapshotCreating {
 			if k == "enter" {
-				label := strings.TrimSpace(m.modalInput1.Value())
-				snap, err := m.mgr.CreateSnapshot(m.currentMF.ID, label)
-				if err != nil {
-					m.modalErrText = err.Error()
+				if m.busy {
+					m.modalErrText = "Busy — wait for current task to finish."
 					return m, nil
 				}
+				label := strings.TrimSpace(m.modalInput1.Value())
+				packID, packName := m.currentMF.ID, m.currentMF.Name
+				ch := m.progressCh
 				m.snapshotCreating = false
 				m.modalInput1.Blur()
 				m.modal = modalNone
-				m.setStatus(statusSuccess, fmt.Sprintf("Created snapshot %s (%d mods, %d CoW-cloned files)", snap.ID, snap.ModCount, snap.CoWFiles))
-				m.reloadAll()
-				return m, nil
+				m.beginBusy(fmt.Sprintf("Snapshotting %s", packName))
+				return m, tea.Batch(
+					listenProgressCmd(ch),
+					func() tea.Msg {
+						snap, err := m.mgr.CreateSnapshotWithProgress(packID, label, func(done, total int, item string) {
+							sendProgress(ch, done, total, item)
+						})
+						return snapshotCreatedMsg{snap: snap, err: err}
+					},
+				)
 			}
 			var cmd tea.Cmd
 			m.modalInput1, cmd = m.modalInput1.Update(msg)
@@ -1346,19 +1577,24 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.modalInput1.Focus()
 		case "enter":
 			if m.currentMF != nil && m.snapshotCursor >= 0 && m.snapshotCursor < len(m.packSnapshots) {
-				snap := m.packSnapshots[m.snapshotCursor]
-				_, warns, err := m.mgr.RestoreSnapshot(m.currentMF.ID, snap.ID)
-				if err != nil {
-					m.modalErrText = err.Error()
+				if m.busy {
+					m.modalErrText = "Busy — wait for current task to finish."
 					return m, nil
 				}
+				snap := m.packSnapshots[m.snapshotCursor]
+				packID := m.currentMF.ID
+				ch := m.progressCh
 				m.modal = modalNone
-				if len(warns) > 0 {
-					m.setStatus(statusWarn, fmt.Sprintf("Restored snapshot %s (%d warnings)", snap.ID, len(warns)))
-				} else {
-					m.setStatus(statusSuccess, fmt.Sprintf("Restored snapshot %s (%d mods + settings)", snap.ID, snap.ModCount))
-				}
-				m.reloadAll()
+				m.beginBusy(fmt.Sprintf("Restoring %s", snap.ID))
+				return m, tea.Batch(
+					listenProgressCmd(ch),
+					func() tea.Msg {
+						mf, warns, err := m.mgr.RestoreSnapshotWithProgress(packID, snap.ID, func(done, total int, item string) {
+							sendProgress(ch, done, total, item)
+						})
+						return snapshotRestoredMsg{snapID: snap.ID, mf: mf, warns: warns, err: err}
+					},
+				)
 			}
 		case "d", "x":
 			if m.currentMF != nil && m.snapshotCursor >= 0 && m.snapshotCursor < len(m.packSnapshots) {
@@ -1826,7 +2062,28 @@ func (m Model) renderSettingsTab(width, height int) []string {
 func (m Model) renderStatusBar() string {
 	var text string
 	if m.busy {
-		text = fmt.Sprintf("%s %s", m.spinner.View(), m.busyLabel)
+		if m.progressTotal > 0 {
+			pct := float64(m.progressDone) / float64(m.progressTotal)
+			if pct < 0 {
+				pct = 0
+			} else if pct > 1 {
+				pct = 1
+			}
+			barW := m.progressWidth
+			if barW <= 0 {
+				barW = 20
+			}
+			bar := renderProgressBar(pct, barW)
+			text = fmt.Sprintf("%s %s %s %3.0f%% (%d/%d)", m.spinner.View(), m.busyLabel, bar, pct*100, m.progressDone, m.progressTotal)
+			if m.progressItem != "" {
+				text += " " + mutedStyle.Render(m.progressItem)
+			}
+		} else {
+			text = fmt.Sprintf("%s %s", m.spinner.View(), m.busyLabel)
+			if m.progressItem != "" {
+				text += " " + mutedStyle.Render(m.progressItem)
+			}
+		}
 	} else {
 		switch m.statusLvl {
 		case statusSuccess:
@@ -1839,7 +2096,7 @@ func (m Model) renderStatusBar() string {
 			text = mutedStyle.Render("• ") + m.statusMsg
 		}
 	}
-	return statusBarStyle.Width(m.width).Render(truncate(text, m.width-2))
+	return statusBarStyle.Width(m.width).Render(clampLine(text, max(1, m.width-2)))
 }
 
 func (m Model) renderHelpBar() string {
@@ -2052,6 +2309,24 @@ func (m Model) renderModalOverlay() string {
 	}
 	box := modalBoxStyle.Width(min(84, m.width-6)).Render(body)
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func renderProgressBar(pct float64, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if pct < 0 {
+		pct = 0
+	} else if pct > 1 {
+		pct = 1
+	}
+	filled := int(pct*float64(width) + 0.5)
+	if filled > width {
+		filled = width
+	}
+	filledStr := lipgloss.NewStyle().Foreground(colorAmber).Render(strings.Repeat("█", filled))
+	emptyStr := mutedStyle.Render(strings.Repeat("░", width-filled))
+	return "[" + filledStr + emptyStr + "]"
 }
 
 func clampLine(s string, maxW int) string {

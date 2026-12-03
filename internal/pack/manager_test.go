@@ -270,9 +270,10 @@ func TestPackManagerEndToEndWithNonUploadedLocalMods(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(backupPath, "existing.txt")); err != nil {
 		t.Fatalf("expected original file preserved in backup: %v", err)
 	}
-	linkTarget, err := os.Readlink(cfg.FactorioModsDir())
-	if err != nil || linkTarget != mgr.PackModsDir(mf.ID) {
-		t.Fatalf("expected symlink to %s, got %q (err=%v)", mgr.PackModsDir(mf.ID), linkTarget, err)
+	resolvedLink, err := filepath.EvalSymlinks(cfg.FactorioModsDir())
+	wantDir, _ := filepath.EvalSymlinks(mgr.PackModsDir(mf.ID))
+	if err != nil || resolvedLink != wantDir {
+		t.Fatalf("expected link/junction to %s, got %q (err=%v)", wantDir, resolvedLink, err)
 	}
 }
 

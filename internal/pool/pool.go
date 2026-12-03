@@ -186,6 +186,22 @@ func (p *Pool) MarkRetained(fileName, modName, version, replacedBy string, retai
 	if fileName == "" || retainDays <= 0 {
 		return nil
 	}
+	now := time.Now().UTC()
+	return p.MarkRetainedBatch([]RetentionRecord{{
+		FileName:    filepath.Base(fileName),
+		ModName:     modName,
+		Version:     version,
+		ReplacedBy:  replacedBy,
+		ReplacedAt:  now,
+		RetainUntil: now.Add(time.Duration(retainDays) * 24 * time.Hour),
+	}})
+}
+
+// MarkRetainedBatch writes multiple retention records to retention.json in a single atomic write.
+func (p *Pool) MarkRetainedBatch(entries []RetentionRecord) error {
+	if len(entries) == 0 {
+		return nil
+	}
 	if err := p.EnsureDir(); err != nil {
 		return err
 	}
@@ -193,15 +209,17 @@ func (p *Pool) MarkRetained(fileName, modName, version, replacedBy string, retai
 	defer p.mu.Unlock()
 
 	records := p.loadRetentionLocked()
-	now := time.Now().UTC()
-	base := filepath.Base(fileName)
-	records[base] = RetentionRecord{
-		FileName:    base,
-		ModName:     modName,
-		Version:     version,
-		ReplacedBy:  replacedBy,
-		ReplacedAt:  now,
-		RetainUntil: now.Add(time.Duration(retainDays) * 24 * time.Hour),
+	for _, rec := range entries {
+		if rec.FileName == "" {
+			continue
+		}
+		base := filepath.Base(rec.FileName)
+		rec.FileName = base
+		// Preserve whichever RetainUntil is further in the future.
+		if existing, ok := records[base]; ok && existing.RetainUntil.After(rec.RetainUntil) {
+			rec.RetainUntil = existing.RetainUntil
+		}
+		records[base] = rec
 	}
 	return p.saveRetentionLocked(records)
 }

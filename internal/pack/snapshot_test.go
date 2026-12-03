@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,5 +150,42 @@ func TestRetentionRollbackAndCoWSnapshotRestore(t *testing.T) {
 	luaBytes, err := os.ReadFile(filepath.Join(mgr.PackModsDir(mf.ID), "my-wip", "data.lua"))
 	if err != nil || string(luaBytes) != "-- v1" {
 		t.Fatalf("expected unpacked mod data.lua restored to '-- v1', got %q (err=%v)", string(luaBytes), err)
+	}
+
+	// Verify CreateSnapshotWithProgress and RestoreSnapshotWithProgress emit thread-safe progress reaching done==total.
+	var mu sync.Mutex
+	var createCalls, restoreCalls int
+	var createMaxDone, createTotal int
+	var restoreMaxDone, restoreTotal int
+
+	snap2, err := mgr.CreateSnapshotWithProgress(mf.ID, "progress-check", func(done, total int, item string) {
+		mu.Lock()
+		defer mu.Unlock()
+		createCalls++
+		if done > createMaxDone {
+			createMaxDone = done
+		}
+		createTotal = total
+	})
+	if err != nil {
+		t.Fatalf("CreateSnapshotWithProgress: %v", err)
+	}
+	if createCalls == 0 || createTotal == 0 || createMaxDone != createTotal {
+		t.Fatalf("expected create progress to reach done==total (>0), got calls=%d done=%d total=%d", createCalls, createMaxDone, createTotal)
+	}
+
+	if _, warns, err := mgr.RestoreSnapshotWithProgress(mf.ID, snap2.ID, func(done, total int, item string) {
+		mu.Lock()
+		defer mu.Unlock()
+		restoreCalls++
+		if done > restoreMaxDone {
+			restoreMaxDone = done
+		}
+		restoreTotal = total
+	}); err != nil || len(warns) != 0 {
+		t.Fatalf("RestoreSnapshotWithProgress: warns=%v err=%v", warns, err)
+	}
+	if restoreCalls == 0 || restoreTotal == 0 || restoreMaxDone != restoreTotal {
+		t.Fatalf("expected restore progress to reach done==total (>0), got calls=%d done=%d total=%d", restoreCalls, restoreMaxDone, restoreTotal)
 	}
 }

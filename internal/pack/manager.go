@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jaylen/factorio-modpackmanager/internal/config"
@@ -481,15 +482,24 @@ func (m *Manager) ClonePack(srcID, dstName string) (*Manifest, error) {
 }
 
 // ImportModsDir creates a new modpack from an existing Factorio mods/ directory (e.g. ~/.factorio/mods).
-// It auto-detects the Factorio version from the scanned mods (or installed Factorio), stores .zip archives
-// into the shared deduplicated Mod Cache Pool concurrently, and preserves mod-list.json, mod-settings.dat,
-// and non-uploaded/unpacked local mods!
 func (m *Manager) ImportModsDir(packName, srcModsDir, factorioVersion string) (*Manifest, []string, error) {
+	return m.ImportModsDirWithProgress(packName, srcModsDir, factorioVersion, nil)
+}
+
+// ImportModsDirWithProgress imports an existing Factorio mods/ directory concurrently while streaming progress.
+func (m *Manager) ImportModsDirWithProgress(packName, srcModsDir, factorioVersion string, onProgress ItemProgressFunc) (*Manifest, []string, error) {
+	report := func(done, total int, item string) {
+		if onProgress != nil {
+			onProgress(done, total, item)
+		}
+	}
+
 	st, err := os.Stat(srcModsDir)
 	if err != nil || !st.IsDir() {
 		return nil, nil, fmt.Errorf("source mods directory %q does not exist", srcModsDir)
 	}
 
+	report(0, 1, "scanning mods")
 	// Scan source mods & read mod-list.json FIRST so we can accurately infer the Factorio version (e.g. 2.1)!
 	ml, _ := factorio.ReadModList(filepath.Join(srcModsDir, "mod-list.json"))
 	enabledMap := ml.EnabledMap()
@@ -549,7 +559,9 @@ func (m *Manager) ImportModsDir(packName, srcModsDir, factorioVersion string) (*
 	results := make([]importModResult, len(scan.Mods))
 
 	if len(scan.Mods) > 0 {
-		jobs := make(chan int, len(scan.Mods))
+		totalMods := len(scan.Mods)
+		var completed atomic.Int32
+		jobs := make(chan int, totalMods)
 		for i := range scan.Mods {
 			jobs <- i
 		}
@@ -568,17 +580,20 @@ func (m *Manager) ImportModsDir(packName, srcModsDir, factorioVersion string) (*
 					if dm.IsDir {
 						if err := copyDirPreserveSymlinks(dm.Path, dstPath); err != nil {
 							results[idx] = importModResult{warn: fmt.Sprintf("copy dir %s: %v", dm.FileName, err)}
+							report(int(completed.Add(1)), totalMods, dm.Info.Name)
 							continue
 						}
 					} else {
 						pooledPath, hash, _, err := m.Pool.PutFile(dm.Path, dm.FileName, "")
 						if err != nil {
 							results[idx] = importModResult{warn: fmt.Sprintf("pool %s: %v", dm.FileName, err)}
+							report(int(completed.Add(1)), totalMods, dm.Info.Name)
 							continue
 						}
 						sha1Hex = hash
 						if err := pool.LinkTo(pooledPath, dstPath, m.Config.LinkMode); err != nil {
 							results[idx] = importModResult{warn: fmt.Sprintf("link %s: %v", dm.FileName, err)}
+							report(int(completed.Add(1)), totalMods, dm.Info.Name)
 							continue
 						}
 					}
@@ -607,6 +622,7 @@ func (m *Manager) ImportModsDir(packName, srcModsDir, factorioVersion string) (*
 							Dependencies:    []string(dm.Info.Dependencies),
 						},
 					}
+					report(int(completed.Add(1)), totalMods, dm.Info.Name)
 				}
 			}()
 		}

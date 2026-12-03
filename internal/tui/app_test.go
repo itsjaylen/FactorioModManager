@@ -90,4 +90,23 @@ func TestPortalTabWithManyInstalledModsNeverOverflowsOrHidesSearchBar(t *testing
 			t.Fatalf("terminal %dx%d missing installed indicator [✓]!", sz[0], sz[1])
 		}
 	}
+
+	// Verify busy progress bar renders cleanly in the status bar without overflowing.
+	m.busy = true
+	m.busyLabel = "Creating CoW snapshot..."
+	m.progressDone = 15
+	m.progressTotal = 30
+	m.progressItem = "space-exploration_0.7.0.zip"
+	for _, sz := range [][2]int{{80, 24}, {110, 34}, {140, 40}} {
+		m.width = sz[0]
+		m.height = sz[1]
+		view := m.View()
+		lineCount := strings.Count(view, "\n") + 1
+		if lineCount > sz[1] {
+			t.Fatalf("busy view at %dx%d overflowed vertically: got %d lines (max %d)", sz[0], sz[1], lineCount, sz[1])
+		}
+		if !strings.Contains(view, "50% (15/30)") {
+			t.Fatalf("busy view at %dx%d missing progress percentage/counts!\n%s", sz[0], sz[1], view)
+		}
+	}
 }

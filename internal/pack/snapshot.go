@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jaylen/factorio-modpackmanager/internal/factorio"
@@ -20,10 +22,23 @@ func (m *Manager) SnapshotsDir(packID string) string {
 }
 
 // CreateSnapshot creates a deduplicated point-in-time snapshot of a modpack.
-//   - All .zip mods are deduplicated in the shared Mod Cache Pool (0 extra zip copies!).
-//   - mod-settings.dat and unpacked local mod folders are cloned using kernel CoW reflinks
-//     (FICLONE on Linux Btrfs/XFS/bcachefs, transparently falling back to regular copy).
 func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
+	return m.CreateSnapshotWithProgress(packID, label, nil)
+}
+
+// CreateSnapshotWithProgress creates a deduplicated point-in-time snapshot of a modpack concurrently
+// while streaming item-level progress to onProgress:
+//   - All .zip mods are deduplicated in the shared Mod Cache Pool (O(1) stat if already pooled, 0 re-hashing!).
+//   - mod-settings.dat and unpacked local mod folders are cloned using kernel CoW reflinks
+//     (FICLONE on Linux Btrfs/XFS/bcachefs, APFS clonefile on macOS, falling back to regular copy).
+func (m *Manager) CreateSnapshotWithProgress(packID, label string, onProgress ItemProgressFunc) (*Snapshot, error) {
+	report := func(done, total int, item string) {
+		if onProgress != nil {
+			onProgress(done, total, item)
+		}
+	}
+
+	report(0, 1, "scanning pack")
 	mf, _, err := m.LoadAndReconcile(packID)
 	if err != nil {
 		return nil, err
@@ -40,29 +55,13 @@ func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
 	}
 
 	modsDir := m.PackModsDir(mf.ID)
-	cowCount, regCount := 0, 0
 	retainDays := m.Config.Retention.EffectiveDays()
+	retainUntil := now.Add(time.Duration(retainDays) * 24 * time.Hour)
 
-	// 1. Snapshot mod-settings.dat via CoW reflink if present.
-	hasSettings := false
-	settingsSrc := m.ModSettingsPath(mf.ID)
-	if _, err := os.Stat(settingsSrc); err == nil {
-		usedCoW, err := fsutil.CopyFileCoW(settingsSrc, filepath.Join(snapDir, "mod-settings.dat"))
-		if err != nil {
-			_ = os.RemoveAll(snapDir)
-			return nil, fmt.Errorf("snapshot mod-settings.dat: %w", err)
-		}
-		hasSettings = true
-		if usedCoW {
-			cowCount++
-		} else {
-			regCount++
-		}
-	}
-
-	// 2. Ensure every .zip mod is pooled (deduplicated!) and snapshot any unpacked local directories via CoW.
+	// Collect non-builtin mod entries to process concurrently.
+	var workMods []ModEntry
 	totalMods, enabledMods := 0, 0
-	for name, entry := range mf.Mods {
+	for _, entry := range mf.Mods {
 		if entry.Source == SourceBuiltin {
 			continue
 		}
@@ -70,30 +69,118 @@ func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
 		if entry.Enabled {
 			enabledMods++
 		}
-		if entry.MissingFile || entry.FileName == "" {
-			continue
+		if !entry.MissingFile && entry.FileName != "" {
+			workMods = append(workMods, entry)
 		}
-		srcPath := filepath.Join(modsDir, entry.FileName)
-		if entry.IsDir {
-			c, r, err := fsutil.CopyDirCoW(srcPath, filepath.Join(snapDir, "unpacked", entry.FileName))
-			if err != nil {
-				_ = os.RemoveAll(snapDir)
-				return nil, fmt.Errorf("snapshot unpacked mod %s: %w", name, err)
-			}
-			cowCount += c
-			regCount += r
+	}
+
+	totalSteps := len(workMods) + 2 // +1 for mod-settings.dat, +1 for writing snapshot.json
+	var completed atomic.Int32
+	var cowCount atomic.Int32
+	var regCount atomic.Int32
+
+	// 1. Snapshot mod-settings.dat via CoW reflink if present.
+	hasSettings := false
+	settingsSrc := m.ModSettingsPath(mf.ID)
+	if _, err := os.Stat(settingsSrc); err == nil {
+		report(int(completed.Load()), totalSteps, "mod-settings.dat")
+		usedCoW, err := fsutil.CopyFileCoW(settingsSrc, filepath.Join(snapDir, "mod-settings.dat"))
+		if err != nil {
+			_ = os.RemoveAll(snapDir)
+			return nil, fmt.Errorf("snapshot mod-settings.dat: %w", err)
+		}
+		hasSettings = true
+		if usedCoW {
+			cowCount.Add(1)
 		} else {
-			// Ensure zip is in the shared Mod Cache Pool (zero duplicate copies!) and mark retained.
-			if _, ok := m.Pool.Lookup(entry.FileName, entry.Name, entry.Version, entry.SHA1); !ok {
-				if _, hash, _, err := m.Pool.PutFile(srcPath, entry.FileName, entry.SHA1); err == nil && entry.SHA1 == "" {
-					entry.SHA1 = hash
-					mf.Mods[name] = entry
-				}
-			}
-			if m.Config.Retention.IsEnabled() {
-				_ = m.Pool.MarkRetained(entry.FileName, entry.Name, entry.Version, "snapshot:"+snapID, retainDays)
-			}
+			regCount.Add(1)
 		}
+	}
+	completed.Add(1)
+	report(int(completed.Load()), totalSteps, "mod-settings.dat")
+
+	// 2. Concurrently ensure .zip mods are pooled (O(1) stat fast-path!) and CoW-clone unpacked dirs.
+	var (
+		mu              sync.Mutex
+		firstErr        error
+		retentionBatch  []pool.RetentionRecord
+		updatedHashes   = make(map[string]string)
+	)
+
+	if len(workMods) > 0 {
+		workers := m.Config.WorkerCount()
+		if workers > len(workMods) {
+			workers = len(workMods)
+		}
+		jobs := make(chan ModEntry, len(workMods))
+		for _, entry := range workMods {
+			jobs <- entry
+		}
+		close(jobs)
+
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for entry := range jobs {
+					srcPath := filepath.Join(modsDir, entry.FileName)
+					if entry.IsDir {
+						c, r, cpErr := fsutil.CopyDirCoW(srcPath, filepath.Join(snapDir, "unpacked", entry.FileName))
+						if cpErr != nil {
+							mu.Lock()
+							if firstErr == nil {
+								firstErr = fmt.Errorf("snapshot unpacked mod %s: %w", entry.Name, cpErr)
+							}
+							mu.Unlock()
+						} else {
+							cowCount.Add(int32(c))
+							regCount.Add(int32(r))
+						}
+					} else {
+						// Fast O(1) check: skip SHA1 re-hashing if the archive is already in the pool!
+						if _, ok := m.Pool.Lookup(entry.FileName, entry.Name, entry.Version, ""); !ok {
+							if _, hash, _, putErr := m.Pool.PutFile(srcPath, entry.FileName, entry.SHA1); putErr == nil && entry.SHA1 == "" && hash != "" {
+								mu.Lock()
+								updatedHashes[entry.Name] = hash
+								mu.Unlock()
+							}
+						}
+						if m.Config.Retention.IsEnabled() {
+							mu.Lock()
+							retentionBatch = append(retentionBatch, pool.RetentionRecord{
+								FileName:    filepath.Base(entry.FileName),
+								ModName:     entry.Name,
+								Version:     entry.Version,
+								ReplacedBy:  "snapshot:" + snapID,
+								ReplacedAt:  now,
+								RetainUntil: retainUntil,
+							})
+							mu.Unlock()
+						}
+					}
+					done := int(completed.Add(1))
+					report(done, totalSteps, entry.Name)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	if firstErr != nil {
+		_ = os.RemoveAll(snapDir)
+		return nil, firstErr
+	}
+
+	for name, hash := range updatedHashes {
+		e := mf.Mods[name]
+		e.SHA1 = hash
+		mf.Mods[name] = e
+	}
+
+	// Single atomic write to pool/retention.json for the whole snapshot!
+	if len(retentionBatch) > 0 {
+		_ = m.Pool.MarkRetainedBatch(retentionBatch)
 	}
 
 	// Deep copy manifest for snapshot.
@@ -108,13 +195,13 @@ func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
 		PackID:          mf.ID,
 		Label:           label,
 		CreatedAt:       now,
-		RetainUntil:     now.Add(time.Duration(retainDays) * 24 * time.Hour),
+		RetainUntil:     retainUntil,
 		FactorioVersion: mf.FactorioVersion,
 		ModCount:        totalMods,
 		EnabledCount:    enabledMods,
 		HasSettings:     hasSettings,
-		CoWFiles:        cowCount,
-		RegularFiles:    regCount,
+		CoWFiles:        int(cowCount.Load()),
+		RegularFiles:    int(regCount.Load()),
 		Manifest:        snapMF,
 	}
 
@@ -129,9 +216,8 @@ func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
 		return nil, err
 	}
 
-	// Trim old snapshots beyond Retention.MaxSnapshots.
 	m.trimSnapshots(mf.ID)
-
+	report(totalSteps, totalSteps, "done")
 	return snap, nil
 }
 
@@ -169,8 +255,18 @@ func (m *Manager) ListSnapshots(packID string) ([]Snapshot, error) {
 }
 
 // RestoreSnapshot restores a modpack's mods, versions, mod-list.json, and mod-settings.dat from a snapshot.
-// Re-links pooled .zip archives instantaneously (zero downloads) and clones unpacked mods/settings via CoW.
 func (m *Manager) RestoreSnapshot(packID, snapshotID string) (*Manifest, []string, error) {
+	return m.RestoreSnapshotWithProgress(packID, snapshotID, nil)
+}
+
+// RestoreSnapshotWithProgress concurrently restores a modpack from a snapshot while reporting live progress.
+func (m *Manager) RestoreSnapshotWithProgress(packID, snapshotID string, onProgress ItemProgressFunc) (*Manifest, []string, error) {
+	report := func(done, total int, item string) {
+		if onProgress != nil {
+			onProgress(done, total, item)
+		}
+	}
+
 	mf, err := m.LoadManifest(packID)
 	if err != nil {
 		return nil, nil, err
@@ -190,7 +286,17 @@ func (m *Manager) RestoreSnapshot(packID, snapshotID string) (*Manifest, []strin
 		return nil, nil, err
 	}
 
-	// Clear current mod files/links inside mods/ (leaving pack snapshots/ untouched).
+	// Collect entries to restore.
+	var workMods []ModEntry
+	for _, entry := range snap.Manifest.Mods {
+		if entry.Source != SourceBuiltin && entry.FileName != "" {
+			workMods = append(workMods, entry)
+		}
+	}
+	totalSteps := len(workMods) + 2
+	var completed atomic.Int32
+	report(0, totalSteps, "clearing current mods")
+
 	if entries, err := os.ReadDir(modsDir); err == nil {
 		for _, e := range entries {
 			_ = os.RemoveAll(filepath.Join(modsDir, e.Name()))
@@ -211,44 +317,70 @@ func (m *Manager) RestoreSnapshot(packID, snapshotID string) (*Manifest, []strin
 			warnings = append(warnings, fmt.Sprintf("restore mod-settings.dat: %v", err))
 		}
 	}
+	completed.Add(1)
+	report(int(completed.Load()), totalSteps, "mod-settings.dat")
 
-	// Restore every mod from pool or snapshot unpacked dir.
-	for name, entry := range restoredMF.Mods {
-		if entry.Source == SourceBuiltin || entry.FileName == "" {
-			continue
+	// Concurrently relink pooled .zip archives & CoW-clone unpacked dirs.
+	var mu sync.Mutex
+	if len(workMods) > 0 {
+		workers := m.Config.WorkerCount()
+		if workers > len(workMods) {
+			workers = len(workMods)
 		}
-		dstPath := filepath.Join(modsDir, entry.FileName)
-		if entry.IsDir {
-			srcDir := filepath.Join(snapDir, "unpacked", entry.FileName)
-			if _, _, err := fsutil.CopyDirCoW(srcDir, dstPath); err != nil {
-				entry.MissingFile = true
-				restoredMF.Mods[name] = entry
-				warnings = append(warnings, fmt.Sprintf("unpacked mod %s missing in snapshot: %v", name, err))
-			}
-			continue
+		jobs := make(chan ModEntry, len(workMods))
+		for _, entry := range workMods {
+			jobs <- entry
 		}
-		pooledPath, hit := m.Pool.Lookup(entry.FileName, entry.Name, entry.Version, entry.SHA1)
-		if !hit {
-			// Try without SHA1 check in case filename matches a local zip.
-			pooledPath, hit = m.Pool.Lookup(entry.FileName, entry.Name, entry.Version, "")
+		close(jobs)
+
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for entry := range jobs {
+					dstPath := filepath.Join(modsDir, entry.FileName)
+					if entry.IsDir {
+						srcDir := filepath.Join(snapDir, "unpacked", entry.FileName)
+						if _, _, cpErr := fsutil.CopyDirCoW(srcDir, dstPath); cpErr != nil {
+							mu.Lock()
+							entry.MissingFile = true
+							restoredMF.Mods[entry.Name] = entry
+							warnings = append(warnings, fmt.Sprintf("unpacked mod %s missing in snapshot: %v", entry.Name, cpErr))
+							mu.Unlock()
+						}
+					} else {
+						// O(1) fast lookup in pool first!
+						pooledPath, hit := m.Pool.Lookup(entry.FileName, entry.Name, entry.Version, "")
+						if !hit {
+							mu.Lock()
+							entry.MissingFile = true
+							restoredMF.Mods[entry.Name] = entry
+							warnings = append(warnings, fmt.Sprintf("zip %s (%s %s) no longer in pool", entry.FileName, entry.Name, entry.Version))
+							mu.Unlock()
+						} else if linkErr := pool.LinkTo(pooledPath, dstPath, m.Config.LinkMode); linkErr != nil {
+							mu.Lock()
+							warnings = append(warnings, fmt.Sprintf("link %s: %v", entry.FileName, linkErr))
+							mu.Unlock()
+						} else {
+							mu.Lock()
+							entry.MissingFile = false
+							restoredMF.Mods[entry.Name] = entry
+							mu.Unlock()
+						}
+					}
+					done := int(completed.Add(1))
+					report(done, totalSteps, entry.Name)
+				}
+			}()
 		}
-		if !hit {
-			entry.MissingFile = true
-			restoredMF.Mods[name] = entry
-			warnings = append(warnings, fmt.Sprintf("zip %s (%s %s) no longer in pool", entry.FileName, entry.Name, entry.Version))
-			continue
-		}
-		if err := pool.LinkTo(pooledPath, dstPath, m.Config.LinkMode); err != nil {
-			warnings = append(warnings, fmt.Sprintf("link %s: %v", entry.FileName, err))
-			continue
-		}
-		entry.MissingFile = false
-		restoredMF.Mods[name] = entry
+		wg.Wait()
 	}
 
 	if err := m.saveManifest(&restoredMF); err != nil {
 		return nil, warnings, err
 	}
+	report(totalSteps, totalSteps, "done")
 	return &restoredMF, warnings, nil
 }
 

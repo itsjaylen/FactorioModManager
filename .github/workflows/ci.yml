@@ -22,6 +22,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          check-latest: true
           cache: true
 
       - name: Vet
@@ -33,4 +34,4 @@ jobs:
       - name: Build
         env:
           CGO_ENABLED: "0"
-        run: go build -o fmm-ci ./cmd/fmm
+        run: go build ./cmd/fmm

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -326,7 +327,9 @@ func newPackCmd() *cobra.Command {
 			if len(args) == 2 {
 				srcDir = args[1]
 			}
-			mf, warns, err := app.mgr.ImportModsDir(args[0], srcDir, importDirVer)
+			prog, finish := makeItemProgress("Importing")
+			mf, warns, err := app.mgr.ImportModsDirWithProgress(args[0], srcDir, importDirVer, prog)
+			finish()
 			if err != nil {
 				return err
 			}
@@ -971,7 +974,9 @@ func newSnapshotCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
-			snap, err := app.mgr.CreateSnapshot(args[0], snapLabel)
+			prog, finish := makeItemProgress("Snapshotting")
+			snap, err := app.mgr.CreateSnapshotWithProgress(args[0], snapLabel, prog)
+			finish()
 			if err != nil {
 				return err
 			}
@@ -1025,7 +1030,9 @@ func newSnapshotCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
-			mf, warns, err := app.mgr.RestoreSnapshot(args[0], args[1])
+			prog, finish := makeItemProgress("Restoring")
+			mf, warns, err := app.mgr.RestoreSnapshotWithProgress(args[0], args[1], prog)
+			finish()
 			if err != nil {
 				return err
 			}
@@ -1729,14 +1736,68 @@ func formatBytes(b int64) string {
 	}
 }
 
+func renderBar(pct float64, width int) string {
+	if pct < 0 {
+		pct = 0
+	} else if pct > 1 {
+		pct = 1
+	}
+	filled := int(pct * float64(width))
+	if filled > width {
+		filled = width
+	}
+	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", width-filled) + "]"
+}
+
+func makeItemProgress(label string) (pack.ItemProgressFunc, func()) {
+	var mu sync.Mutex
+	printed := false
+	finished := false
+	lastWidth := 0
+
+	cb := func(done, total int, item string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if finished || total <= 0 {
+			return
+		}
+		pct := float64(done) / float64(total)
+		if pct > 1 {
+			pct = 1
+		}
+		if len(item) > 28 {
+			item = item[:27] + "…"
+		}
+		line := fmt.Sprintf("%s %s %3.0f%% (%d/%d) %s", label, renderBar(pct, 22), pct*100, done, total, item)
+		pad := ""
+		if len(line) < lastWidth {
+			pad = strings.Repeat(" ", lastWidth-len(line))
+		}
+		lastWidth = len(line)
+		fmt.Printf("\r%s%s", line, pad)
+		printed = true
+	}
+
+	finish := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if printed && !finished {
+			fmt.Println()
+		}
+		finished = true
+	}
+
+	return cb, finish
+}
+
 func printProgress(modName string, downloaded, total int64) {
 	if total > 0 {
-		pct := float64(downloaded) * 100 / float64(total)
-		fmt.Printf("\rDownloading %-28s %5.1f%% (%d/%d KB)", modName, pct, downloaded/1024, total/1024)
+		pct := float64(downloaded) / float64(total)
+		fmt.Printf("\rDownloading %-24s %s %5.1f%% (%d/%d KB)   ", modName, renderBar(pct, 18), pct*100, downloaded/1024, total/1024)
 		if downloaded >= total {
 			fmt.Println()
 		}
 	} else {
-		fmt.Printf("\rDownloading %-28s %d KB", modName, downloaded/1024)
+		fmt.Printf("\rDownloading %-24s %d KB   ", modName, downloaded/1024)
 	}
 }

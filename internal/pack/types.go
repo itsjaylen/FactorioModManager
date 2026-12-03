@@ -70,6 +70,10 @@ type Snapshot struct {
 	Manifest        Manifest  `json:"manifest"`
 }
 
+// ItemProgressFunc receives item-level progress for multi-mod operations
+// such as snapshotting, restoring, importing, and updating.
+type ItemProgressFunc func(done, total int, item string)
+
 // RollbackCandidate represents a retained previous version of a mod available in the pool.
 type RollbackCandidate struct {
 	ModName     string
