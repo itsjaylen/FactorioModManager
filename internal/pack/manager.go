@@ -1163,6 +1163,9 @@ func (m *Manager) fetchFromPoolOrPortal(
 		if err := m.Portal.Client.DownloadRelease(ctx, rel, creds, pooledPath, prog); err != nil {
 			return ModEntry{}, false, err
 		}
+		if m.Config.Compression.IsAutoOptimizeOnIngest() {
+			_, _, _, _, _ = m.Pool.OptimizeFile(fileName, m.DefaultOptimizeOptions())
+		}
 	}
 
 	// Remove previous version file in this pack's mods/ folder if filename changed.
@@ -1430,8 +1433,83 @@ func (m *Manager) UpdateMods(
 		if m.Config.Retention.IsAutoPrune() {
 			_, _, _, _ = m.PrunePool(false)
 		}
+		if m.Config.Compression.IsAutoColdDedup() {
+			opts := m.DefaultOptimizeOptions()
+			opts.Mode = "off" // only run cold dedup on superseded inactive versions
+			opts.ColdDedup = true
+			_, _ = m.OptimizePool(opts, nil)
+		}
 	}
 	return statuses, updated, firstErr
+}
+
+// DefaultOptimizeOptions constructs pool.OptimizeOptions from the user's compression config.
+func (m *Manager) DefaultOptimizeOptions() pool.OptimizeOptions {
+	cc := &m.Config.Compression
+	return pool.OptimizeOptions{
+		Mode:              cc.EffectiveMode(),
+		Level:             cc.EffectiveLevel(),
+		MinSizeBytes:      cc.EffectiveMinSizeBytes(),
+		MinSavingsPercent: cc.EffectiveMinSavingsPercent(),
+		OxipngPath:        cc.ResolveOxipng(),
+		Workers:           m.Config.WorkerCount(),
+		ColdDedup:         cc.IsColdDedupEnabled(),
+	}
+}
+
+// OptimizePool runs smart lossless archive optimization and (optionally) cold file-level
+// deduplication across the Mod Cache Pool, and relinks any non-symlink pack entries whose
+// pooled .zip was replaced so hardlink/reflink/copy packs reclaim disk space too.
+func (m *Manager) OptimizePool(opts pool.OptimizeOptions, progress ItemProgressFunc) (*pool.OptimizeSummary, error) {
+	packs, err := m.ListPacks()
+	if err != nil {
+		return nil, err
+	}
+	activeFiles := make(map[string]bool)
+	packModsDirs := make([]string, 0, len(packs))
+	for _, p := range packs {
+		packModsDirs = append(packModsDirs, p.ModsDir)
+		mf, err := m.LoadManifest(p.ID)
+		if err != nil {
+			continue
+		}
+		for _, mod := range mf.Mods {
+			if !mod.IsDir && mod.FileName != "" {
+				activeFiles[filepath.Base(mod.FileName)] = true
+			}
+		}
+	}
+
+	var poolProg pool.ProgressFunc
+	if progress != nil {
+		poolProg = func(done, total int, item string) {
+			progress(done, total, item)
+		}
+	}
+
+	summary, err := m.Pool.OptimizePool(activeFiles, opts, poolProg)
+	if err != nil {
+		return summary, err
+	}
+
+	// For hardlink/reflink/copy packs, re-link replaced zips so old unoptimized inodes are freed immediately.
+	if !opts.DryRun && len(summary.ReplacedFiles) > 0 {
+		for _, fn := range summary.ReplacedFiles {
+			pooledPath := m.Pool.TargetPath(fn)
+			for _, modsDir := range packModsDirs {
+				dst := filepath.Join(modsDir, fn)
+				fi, lerr := os.Lstat(dst)
+				if lerr != nil || fi.IsDir() {
+					continue
+				}
+				if fi.Mode()&os.ModeSymlink != 0 {
+					continue // symlink already points to the replaced pooled file!
+				}
+				_ = pool.LinkTo(pooledPath, dst, m.Config.LinkMode)
+			}
+		}
+	}
+	return summary, nil
 }
 
 // PrunePool removes mod .zip archives from the Mod Cache Pool that are not referenced by any pack

@@ -236,6 +236,15 @@ var configKeyCompletions = []string{
 	"retention-max-snapshots\tMax CoW snapshots kept per pack",
 	"retention-auto-snapshot\tAuto-snapshot pack before 'pack update'",
 	"retention-auto-prune\tAuto-prune expired zips after updates",
+	"compression-enabled\tEnable smart lossless compression & cold dedup",
+	"compression-mode\tMode: auto (oxipng if available, else deflate-9), zip, oxipng, off",
+	"compression-level\tCompression effort level (1-6, default 2)",
+	"compression-min-size-mb\tSkip optimizing archives smaller than this MiB threshold",
+	"compression-min-savings\tMinimum % savings required to replace a zip (1-90)",
+	"compression-auto-optimize\tAuto-optimize newly downloaded zips on ingest",
+	"compression-cold-dedup\tEnable file-level dedup for inactive/retained versions",
+	"compression-auto-dedup\tAuto cold-dedup superseded versions after pack updates",
+	"compression-oxipng-path\tOptional custom path to oxipng binary",
 }
 
 func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -246,8 +255,12 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 		switch strings.ToLower(args[0]) {
 		case "data-dir", "factorio-data-dir":
 			return nil, cobra.ShellCompDirectiveFilterDirs
-		case "factorio-binary":
+		case "factorio-binary", "compression-oxipng-path":
 			return nil, cobra.ShellCompDirectiveDefault
+		case "compression-mode":
+			return completeCompressionMode(nil, nil, toComplete)
+		case "compression-level":
+			return []string{"1\tFastest", "2\tBalanced (default)", "3\tBetter", "4\tThorough", "5\tVery thorough", "6\tMax effort"}, cobra.ShellCompDirectiveNoFileComp
 		case "link-mode":
 			return []string{
 				"auto\tBest strategy for OS/filesystem",
@@ -261,7 +274,8 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 		case "auto-backup", "auto-backup-on-activate",
 			"auto-sync-settings", "auto-sync-settings-back",
 			"default-space-age", "auto-resolve-deps",
-			"retention-enabled", "retention-auto-snapshot", "retention-auto-prune":
+			"retention-enabled", "retention-auto-snapshot", "retention-auto-prune",
+			"compression-enabled", "compression-auto-optimize", "compression-cold-dedup", "compression-auto-dedup":
 			return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
 		}
 	}
@@ -298,4 +312,13 @@ func completeSettingType(_ *cobra.Command, _ []string, _ string) ([]string, cobr
 
 func completePortalSort(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	return []string{"downloads", "updated", "score", "name"}, cobra.ShellCompDirectiveNoFileComp
+}
+
+func completeCompressionMode(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	return []string{
+		"auto\tUse oxipng lossless PNG optimization if installed, else pure-Go DEFLATE-9",
+		"zip\tPure-Go DEFLATE-9 repack only (byte-identical inner files)",
+		"oxipng\tRequire oxipng lossless PNG optimization + DEFLATE-9",
+		"off\tDisable archive recompression",
+	}, cobra.ShellCompDirectiveNoFileComp
 }

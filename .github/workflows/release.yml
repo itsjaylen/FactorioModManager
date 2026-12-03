@@ -1,28 +1,46 @@
 name: Release
 
-# Builds Linux, Windows, and macOS (amd64 & arm64) release archives + SHA256 checksums,
-# and publishes them automatically on BOTH GitHub Actions and Gitea/Forgejo Actions.
+# Automatically ticks up the SemVer version and publishes pre-built Linux, Windows,
+# and macOS (amd64 & arm64) binaries + SHA256 checksums on every push to main!
+# Works on BOTH GitHub Actions and Gitea/Forgejo Actions.
 #
-# Triggers automatically when:
-#   1. You push a version tag: git tag v0.1.1 && git push origin v0.1.1
-#   2. You publish a release in the Releases UI
-#   3. You run this workflow manually from Actions -> Release -> Run workflow
+# Commit message conventions on pushes to main:
+#   - default (any commit)        -> patch bump (v0.2.0 -> v0.2.1)
+#   - [minor] or "feat: ..."      -> minor bump (v0.1.0 -> v0.2.0)
+#   - [major] or "BREAKING CHANGE"-> major bump (v0.2.0 -> v1.0.0)
+#   - [skip release]              -> skip creating a release for this push
+#
+# You can also push an explicit tag (`git tag v1.0.0 && git push origin v1.0.0`)
+# or trigger manually via Actions -> Release -> Run workflow.
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
-  release:
-    types:
-      - published
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create or rebuild (e.g. v0.1.1)"
-        required: true
+        description: "Explicit tag (e.g. v0.2.0). Leave blank to auto-bump."
+        required: false
         type: string
+      bump:
+        description: "Auto-bump level when tag is blank"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
+
+concurrency:
+  group: fmm-release
+  cancel-in-progress: false
 
 env:
   CGO_ENABLED: "0"
@@ -32,20 +50,79 @@ jobs:
     name: Build & Publish Release (Linux, Windows, macOS)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout (with tags)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
-      - name: Resolve release metadata
+      - name: Resolve next version & metadata
         id: meta
         shell: bash
         run: |
           set -euo pipefail
+
+          # Ensure tags are fetched even on runners that ignore fetch-tags.
+          git fetch --tags --force >/dev/null 2>&1 || true
+
+          SHOULD_RELEASE="true"
+          TAG=""
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-          else
+            INPUT_TAG="${{ github.event.inputs.tag }}"
+            BUMP="${{ github.event.inputs.bump }}"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+            else
+              LATEST="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+              if [ -z "$LATEST" ]; then
+                MAJOR=0; MINOR=0; PATCH=0
+              else
+                VER="${LATEST#v}"
+                IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+              fi
+              case "${BUMP:-patch}" in
+                major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+                minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+                *)     PATCH=$((PATCH + 1)) ;;
+              esac
+              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+            fi
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${{ github.ref_name }}"
+          else
+            # Push to main/master: auto-bump SemVer from latest vX.Y.Z tag.
+            COMMIT_MSG="$(git log -1 --pretty=%B)"
+            if grep -qiE '\[(skip release|no release)\]' <<< "$COMMIT_MSG"; then
+              echo "Commit message includes [skip release]; skipping release."
+              SHOULD_RELEASE="false"
+            elif [ -n "$(git tag --points-at HEAD 'v*')" ]; then
+              echo "HEAD already has a release tag ($(git tag --points-at HEAD 'v*' | tr '\n' ' ')); skipping branch auto-bump."
+              SHOULD_RELEASE="false"
+            else
+              LATEST="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+              if [ -z "$LATEST" ]; then
+                MAJOR=0; MINOR=0; PATCH=0
+              else
+                VER="${LATEST#v}"
+                IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+              fi
+
+              BUMP="patch"
+              if grep -qiE '\[major\]|BREAKING CHANGE' <<< "$COMMIT_MSG"; then
+                BUMP="major"
+              elif grep -qiE '\[minor\]|^feat(\([^)]+\))?:' <<< "$COMMIT_MSG"; then
+                BUMP="minor"
+              fi
+
+              case "$BUMP" in
+                major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+                minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+                patch) PATCH=$((PATCH + 1)) ;;
+              esac
+              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+              echo "Auto-bumped ${LATEST:-none} --(${BUMP})--> ${TAG}"
+            fi
           fi
 
           PRERELEASE="false"
@@ -53,14 +130,16 @@ jobs:
             PRERELEASE="true"
           fi
 
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          echo "Releasing tag=${TAG} prerelease=${PRERELEASE} on ${{ github.server_url }}"
+          echo "should_release=${SHOULD_RELEASE} tag=${TAG} prerelease=${PRERELEASE} server=${{ github.server_url }}"
 
       - name: Ensure PATH and tar for setup-go
         id: tools
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -96,7 +175,7 @@ jobs:
           fi
 
       - name: Setup Go
-        if: steps.tools.outputs.has_tar == 'true'
+        if: steps.meta.outputs.should_release == 'true' && steps.tools.outputs.has_tar == 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -104,6 +183,7 @@ jobs:
           cache: false
 
       - name: Verify Go toolchain
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -115,6 +195,7 @@ jobs:
           go version
 
       - name: Run tests
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -125,6 +206,7 @@ jobs:
           fi
 
       - name: Build & package all platforms (Linux, Windows, macOS)
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -134,7 +216,7 @@ jobs:
             "${{ steps.meta.outputs.build_date }}"
 
       - name: Publish release (GitHub)
-        if: github.server_url == 'https://github.com'
+        if: steps.meta.outputs.should_release == 'true' && github.server_url == 'https://github.com'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -147,7 +229,7 @@ jobs:
           files: dist/*
 
       - name: Publish release (Gitea / Forgejo)
-        if: github.server_url != 'https://github.com'
+        if: steps.meta.outputs.should_release == 'true' && github.server_url != 'https://github.com'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}

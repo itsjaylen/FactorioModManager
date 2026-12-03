@@ -80,6 +80,125 @@ func (r *RetentionConfig) applyDefaults() {
 	}
 }
 
+// CompressionConfig controls smart lossless mod archive optimization and
+// file-level cold deduplication for inactive/retained mod versions.
+type CompressionConfig struct {
+	Enabled              *bool  `json:"enabled"`                           // Enable lossless compression & cold dedup features (default: true)
+	Mode                 string `json:"mode"`                              // "auto" (oxipng if available, else deflate-9), "zip", "oxipng", "off"
+	Level                int    `json:"level"`                             // Compression effort 1-6 (default: 2; higher = slower oxipng passes)
+	MinSizeMB            int    `json:"min_size_mb"`                       // Skip archives smaller than this in MiB (default: 1)
+	MinSavingsPercent    int    `json:"min_savings_percent"`               // Only replace an archive if at least this % is saved (default: 2)
+	AutoOptimizeOnIngest *bool  `json:"auto_optimize_on_ingest"`           // Auto-optimize new zips on download/import (default: false)
+	ColdDedup            *bool  `json:"cold_dedup"`                        // Enable file-level deduplication for inactive/retained versions (default: true)
+	AutoColdDedup        *bool  `json:"auto_cold_dedup"`                   // Auto-deduplicate superseded versions after pack updates (default: false)
+	OxipngPath           string `json:"oxipng_path,omitempty"`             // Optional custom path to oxipng binary (default: auto-detected on PATH)
+}
+
+func (c *CompressionConfig) IsEnabled() bool {
+	return c == nil || c.Enabled == nil || *c.Enabled
+}
+
+func (c *CompressionConfig) EffectiveMode() string {
+	if c == nil || !c.IsEnabled() {
+		return "off"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
+	case "off", "zip", "oxipng", "auto":
+		return strings.ToLower(strings.TrimSpace(c.Mode))
+	default:
+		return "auto"
+	}
+}
+
+func (c *CompressionConfig) EffectiveLevel() int {
+	if c == nil || c.Level <= 0 {
+		return 2
+	}
+	if c.Level > 6 {
+		return 6
+	}
+	return c.Level
+}
+
+func (c *CompressionConfig) EffectiveMinSizeMB() int {
+	if c == nil || c.MinSizeMB <= 0 {
+		return 1
+	}
+	return c.MinSizeMB
+}
+
+func (c *CompressionConfig) EffectiveMinSizeBytes() int64 {
+	return int64(c.EffectiveMinSizeMB()) * 1024 * 1024
+}
+
+func (c *CompressionConfig) EffectiveMinSavingsPercent() int {
+	if c == nil || c.MinSavingsPercent <= 0 {
+		return 2
+	}
+	if c.MinSavingsPercent > 90 {
+		return 90
+	}
+	return c.MinSavingsPercent
+}
+
+func (c *CompressionConfig) IsAutoOptimizeOnIngest() bool {
+	return c != nil && c.IsEnabled() && c.AutoOptimizeOnIngest != nil && *c.AutoOptimizeOnIngest
+}
+
+func (c *CompressionConfig) IsColdDedupEnabled() bool {
+	return c == nil || (c.IsEnabled() && (c.ColdDedup == nil || *c.ColdDedup))
+}
+
+func (c *CompressionConfig) IsAutoColdDedup() bool {
+	return c != nil && c.IsColdDedupEnabled() && c.AutoColdDedup != nil && *c.AutoColdDedup
+}
+
+// ResolveOxipng returns the executable path to oxipng if configured or found on PATH.
+func (c *CompressionConfig) ResolveOxipng() string {
+	if c != nil && strings.TrimSpace(c.OxipngPath) != "" {
+		if p, err := exec.LookPath(strings.TrimSpace(c.OxipngPath)); err == nil {
+			return p
+		}
+		if st, err := os.Stat(strings.TrimSpace(c.OxipngPath)); err == nil && !st.IsDir() {
+			return strings.TrimSpace(c.OxipngPath)
+		}
+		return ""
+	}
+	if p, err := exec.LookPath("oxipng"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func (c *CompressionConfig) applyDefaults() {
+	if c.Enabled == nil {
+		c.Enabled = boolPtr(true)
+	}
+	if strings.TrimSpace(c.Mode) == "" {
+		c.Mode = "auto"
+	}
+	if c.Level <= 0 {
+		c.Level = 2
+	} else if c.Level > 6 {
+		c.Level = 6
+	}
+	if c.MinSizeMB <= 0 {
+		c.MinSizeMB = 1
+	}
+	if c.MinSavingsPercent <= 0 {
+		c.MinSavingsPercent = 2
+	}
+	if c.AutoOptimizeOnIngest == nil {
+		c.AutoOptimizeOnIngest = boolPtr(false)
+	}
+	if c.ColdDedup == nil {
+		c.ColdDedup = boolPtr(true)
+	}
+	if c.AutoColdDedup == nil {
+		c.AutoColdDedup = boolPtr(false)
+	}
+}
+
 // Config holds declarative user and application configuration for FMM (~/.config/fmm/config.json).
 // Works seamlessly both as a normal editable file and as a read-only NixOS Home Manager symlink!
 type Config struct {
@@ -96,9 +215,10 @@ type Config struct {
 	AutoSyncSettingsBack *bool           `json:"auto_sync_settings_back"`
 	DefaultSpaceAge      *bool           `json:"default_space_age"`
 	DefaultPortalSort    string          `json:"default_portal_sort"` // "downloads", "updated", "score", "name"
-	AutoResolveDeps      *bool           `json:"auto_resolve_deps"`
-	Retention            RetentionConfig `json:"retention"`
-	Keybinds             KeybindsConfig  `json:"keybinds"`
+	AutoResolveDeps      *bool             `json:"auto_resolve_deps"`
+	Retention            RetentionConfig   `json:"retention"`
+	Compression          CompressionConfig `json:"compression"`
+	Keybinds             KeybindsConfig    `json:"keybinds"`
 
 	// Runtime state (persisted in <DataDir>/state.json so read-only Nix configs never fail on activate!).
 	ActivePack string `json:"active_pack,omitempty"`
@@ -209,6 +329,7 @@ func Default() (*Config, error) {
 		Keybinds:             DefaultKeybinds(),
 	}
 	cfg.Retention.applyDefaults()
+	cfg.Compression.applyDefaults()
 	return cfg, nil
 }
 
@@ -280,6 +401,7 @@ func Load() (*Config, error) {
 		cfg.AutoResolveDeps = boolPtr(true)
 	}
 	cfg.Retention.applyDefaults()
+	cfg.Compression.applyDefaults()
 	cfg.Keybinds.MergeDefaults()
 
 	// Load mutable runtime state (e.g. ActivePack) from <DataDir>/state.json.

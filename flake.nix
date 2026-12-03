@@ -18,7 +18,7 @@
       mkPackage = pkgs:
         pkgs.buildGoModule {
           pname = "fmm";
-          version = "0.1.0";
+          version = "0.2.0";
           src = ./.;
           subPackages = [ "cmd/fmm" ];
 
@@ -28,18 +28,25 @@
           # Run `nix build` once and replace with the computed sha256 if dependencies change.
           vendorHash = "sha256-GBsvKjVcuzi9KtK6Jk42vGMRIV6rVJshDXynjrrHiSU=";
 
-          nativeBuildInputs = [ pkgs.installShellFiles ];
+          nativeBuildInputs = [
+            pkgs.installShellFiles
+            pkgs.makeWrapper
+          ];
 
           ldflags = [
             "-s"
             "-w"
           ];
 
-          postInstall = pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
-            installShellCompletion --cmd fmm \
-              --bash <($out/bin/fmm completion bash) \
-              --fish <($out/bin/fmm completion fish) \
-              --zsh <($out/bin/fmm completion zsh)
+          postInstall = ''
+            ${pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+              installShellCompletion --cmd fmm \
+                --bash <($out/bin/fmm completion bash) \
+                --fish <($out/bin/fmm completion fish) \
+                --zsh <($out/bin/fmm completion zsh)
+            ''}
+            wrapProgram $out/bin/fmm \
+              --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.oxipng ]}
           '';
 
           meta = with pkgs.lib; {
@@ -101,6 +108,16 @@
       #         max_versions_per_mod = 5;
       #         max_snapshots = 15;
       #         auto_snapshot_on_update = true;
+      #       };
+      #       compression = {
+      #         enabled = true;
+      #         mode = "auto"; # auto (oxipng if available, else deflate-9) | zip | oxipng | off
+      #         level = 2;     # 1-6
+      #         min_size_mb = 1;
+      #         min_savings_percent = 2;
+      #         auto_optimize_on_ingest = false;
+      #         cold_dedup = true;
+      #         auto_cold_dedup = false;
       #       };
       #     };
       #     keybinds = {

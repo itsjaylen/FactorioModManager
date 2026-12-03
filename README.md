@@ -341,7 +341,21 @@ fmm pool list
 fmm pool ingest ~/.factorio/mods
 fmm pool ingest ~/Downloads/factorio-zips
 
-# Prune unreferenced zips (preserves zips needed by snapshots or active retention windows!)
+# Smart lossless optimization (oxipng PNG compression + DEFLATE-9) + cold file-level dedup for older versions
+fmm pool optimize --dry-run                   # Preview space savings without touching disk
+fmm pool optimize                             # Uses oxipng automatically when installed (bundled in Nix flake!)
+fmm pool optimize --mode zip                  # Pure-Go DEFLATE-9 repack only (byte-identical inner files)
+fmm pool optimize --mode off --dedup          # Only cold-deduplicate inactive/retained mod versions
+
+# Configure smart compression defaults
+fmm config set compression-mode auto          # auto | zip | oxipng | off
+fmm config set compression-level 2            # 1 (fast) to 6 (max effort)
+fmm config set compression-min-size-mb 1      # Skip tiny zips under 1 MiB
+fmm config set compression-min-savings 2      # Only replace if >= 2% saved
+fmm config set compression-cold-dedup true    # Deduplicate shared files across older retained versions
+fmm config set compression-auto-dedup true    # Auto-dedup superseded versions after `pack update`
+
+# Prune unreferenced zips & orphaned cold blobs (preserves zips needed by snapshots or active retention windows!)
 fmm pool prune
 
 # Force-prune ALL unreferenced zips (ignoring retention days, still protecting active packs & snapshots)

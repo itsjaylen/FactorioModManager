@@ -17,7 +17,7 @@ import (
 	"github.com/jaylen/factorio-modpackmanager/internal/fsutil"
 )
 
-// Entry describes a single pooled mod .zip archive.
+// Entry describes a single pooled mod .zip archive (live or cold-deduplicated).
 type Entry struct {
 	FileName string
 	ModName  string
@@ -25,6 +25,7 @@ type Entry struct {
 	Path     string
 	Size     int64
 	ModTime  time.Time
+	Cold     bool
 }
 
 // RetentionRecord tracks an old superseded mod archive retained for rollback until RetainUntil.
@@ -37,12 +38,16 @@ type RetentionRecord struct {
 	RetainUntil time.Time `json:"retain_until"`
 }
 
-// Stats summarizes the Mod Cache Pool disk usage and retention state.
+// Stats summarizes the Mod Cache Pool disk usage, optimization savings, and retention state.
 type Stats struct {
-	Dir           string
-	Count         int
-	RetainedCount int
-	TotalBytes    int64
+	Dir            string
+	Count          int
+	ColdCount      int
+	RetainedCount  int
+	OptimizedCount int
+	TotalBytes     int64
+	BlobBytes      int64
+	SavedBytes     int64
 }
 
 // Pool manages a deduplicated, thread-safe local cache pool of Factorio mod .zip archives,
@@ -80,13 +85,20 @@ func (p *Pool) retentionPath() string {
 	return filepath.Join(p.dir, "retention.json")
 }
 
-// Lookup checks whether a mod archive is already present in the pool (or legacy downloads dir).
-// If expectedSHA1 is non-empty, the file's SHA1 is verified before returning a cache hit.
+// Lookup checks whether a mod archive is already present in the pool (live or cold-deduplicated)
+// or legacy downloads dir. If expectedSHA1 is non-empty, it matches against either the file's
+// current SHA1 or its recorded pre-optimization OriginalSHA1 (while verifying current integrity).
+// If the archive is cold-deduplicated, it is transparently materialized back into pool/.
 func (p *Pool) Lookup(fileName, modName, version, expectedSHA1 string) (string, bool) {
 	candidates := p.candidateFileNames(fileName, modName, version)
 	dirs := []string{p.dir}
 	if p.legacyDir != "" && p.legacyDir != p.dir {
 		dirs = append(dirs, p.legacyDir)
+	}
+
+	var optIdx map[string]OptimizationRecord
+	if expectedSHA1 != "" {
+		optIdx = p.OptimizationRecords()
 	}
 
 	for _, dir := range dirs {
@@ -97,11 +109,37 @@ func (p *Pool) Lookup(fileName, modName, version, expectedSHA1 string) (string, 
 				continue
 			}
 			if expectedSHA1 != "" {
-				if sum, err := HashFileSHA1(candidatePath); err != nil || !strings.EqualFold(sum, expectedSHA1) {
+				sum, err := HashFileSHA1(candidatePath)
+				if err != nil {
 					continue
+				}
+				if !strings.EqualFold(sum, expectedSHA1) {
+					rec, ok := optIdx[name]
+					if !ok || !strings.EqualFold(rec.OriginalSHA1, expectedSHA1) || !strings.EqualFold(sum, rec.OptimizedSHA1) {
+						continue
+					}
 				}
 			}
 			return candidatePath, true
+		}
+	}
+
+	// Fallback: check cold-deduplicated recipes and materialize on demand.
+	for _, name := range candidates {
+		recipePath := p.coldRecipePath(name)
+		if _, err := os.Stat(recipePath); err != nil {
+			continue
+		}
+		if expectedSHA1 != "" {
+			if raw, rerr := os.ReadFile(recipePath); rerr == nil {
+				var rec ColdRecipe
+				if json.Unmarshal(raw, &rec) == nil && rec.OriginalSHA1 != "" && !strings.EqualFold(rec.OriginalSHA1, expectedSHA1) {
+					continue
+				}
+			}
+		}
+		if matPath, err := p.MaterializeCold(name); err == nil {
+			return matPath, true
 		}
 	}
 	return "", false
@@ -157,8 +195,17 @@ func (p *Pool) PutFile(srcPath, fileName, knownSHA1 string) (pooledPath string, 
 	defer p.mu.Unlock()
 
 	if st, err := os.Stat(dstPath); err == nil && !st.IsDir() {
-		if existingHash, err := HashFileSHA1(dstPath); err == nil && strings.EqualFold(existingHash, srcHash) {
-			return dstPath, existingHash, true, nil
+		if existingHash, err := HashFileSHA1(dstPath); err == nil {
+			if strings.EqualFold(existingHash, srcHash) {
+				return dstPath, existingHash, true, nil
+			}
+			// Preserve an already-optimized archive if srcHash matches its OriginalSHA1.
+			idx := p.loadOptIndexLocked()
+			if rec, ok := idx[filepath.Base(fileName)]; ok &&
+				strings.EqualFold(rec.OriginalSHA1, srcHash) &&
+				strings.EqualFold(rec.OptimizedSHA1, existingHash) {
+				return dstPath, existingHash, true, nil
+			}
 		}
 	}
 
@@ -329,8 +376,7 @@ func (p *Pool) IngestDir(srcDir string, workers int) (added int, reused int, war
 	return added, reused, warnings, nil
 }
 
-// List returns all pooled .zip archives sorted alphabetically.
-func (p *Pool) List() ([]Entry, error) {
+func (p *Pool) listLiveZips() ([]Entry, error) {
 	entries, err := os.ReadDir(p.dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -363,16 +409,53 @@ func (p *Pool) List() ([]Entry, error) {
 	return out, nil
 }
 
-// Stats returns pool count, active retained rollback count, and total disk usage.
+// List returns all pooled archives (both live .zip files and cold-deduplicated versions) sorted alphabetically.
+func (p *Pool) List() ([]Entry, error) {
+	live, err := p.listLiveZips()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(live))
+	for _, e := range live {
+		seen[e.FileName] = true
+	}
+	cold, _ := p.listColdRecipes()
+	out := append([]Entry{}, live...)
+	for _, ce := range cold {
+		if !seen[ce.FileName] {
+			out = append(out, ce)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].FileName) < strings.ToLower(out[j].FileName)
+	})
+	return out, nil
+}
+
+// Stats returns pool count, cold-deduplicated count, retained rollback count, disk usage, and savings.
 func (p *Pool) Stats() (Stats, error) {
-	list, err := p.List()
+	live, err := p.listLiveZips()
 	if err != nil {
 		return Stats{Dir: p.dir}, err
 	}
-	var total int64
-	for _, e := range list {
-		total += e.Size
+	cold, _ := p.listColdRecipes()
+	liveSet := make(map[string]bool, len(live))
+	var liveBytes int64
+	for _, e := range live {
+		liveSet[e.FileName] = true
+		liveBytes += e.Size
 	}
+
+	coldOnly := 0
+	var coldOrigBytes int64
+	for _, ce := range cold {
+		if !liveSet[ce.FileName] {
+			coldOnly++
+			coldOrigBytes += ce.Size
+		}
+	}
+	blobBytes := p.blobStoreBytes()
+
 	now := time.Now().UTC()
 	retained := 0
 	for _, rec := range p.RetainedRecords() {
@@ -380,11 +463,29 @@ func (p *Pool) Stats() (Stats, error) {
 			retained++
 		}
 	}
+
+	optCount := 0
+	var optSaved int64
+	for _, rec := range p.OptimizationRecords() {
+		if rec.OriginalSize > rec.OptimizedSize && rec.OptimizedSize > 0 {
+			optCount++
+			optSaved += rec.OriginalSize - rec.OptimizedSize
+		}
+	}
+	coldSaved := int64(0)
+	if coldOrigBytes > blobBytes {
+		coldSaved = coldOrigBytes - blobBytes
+	}
+
 	return Stats{
-		Dir:           p.dir,
-		Count:         len(list),
-		RetainedCount: retained,
-		TotalBytes:    total,
+		Dir:            p.dir,
+		Count:          len(live),
+		ColdCount:      coldOnly,
+		RetainedCount:  retained,
+		OptimizedCount: optCount,
+		TotalBytes:     liveBytes + blobBytes,
+		BlobBytes:      blobBytes,
+		SavedBytes:     optSaved + coldSaved,
 	}, nil
 }
 
@@ -405,8 +506,11 @@ func (p *Pool) PruneWithRetention(referencedFileNames map[string]bool, force boo
 	defer p.mu.Unlock()
 
 	records := p.loadRetentionLocked()
+	optIdx := p.loadOptIndexLocked()
 	now := time.Now().UTC()
 	recordsChanged := false
+	optChanged := false
+	coldPruned := false
 
 	for _, e := range list {
 		if referencedFileNames[e.FileName] {
@@ -420,18 +524,35 @@ func (p *Pool) PruneWithRetention(referencedFileNames map[string]bool, force boo
 		}
 		if err := os.Remove(e.Path); err == nil {
 			removed++
-			freedBytes += e.Size
+			if e.Cold {
+				coldPruned = true
+			} else {
+				freedBytes += e.Size
+				if os.Remove(p.coldRecipePath(e.FileName)) == nil {
+					coldPruned = true
+				}
+			}
 			if _, ok := records[e.FileName]; ok {
 				delete(records, e.FileName)
 				recordsChanged = true
 			}
+			if _, ok := optIdx[e.FileName]; ok {
+				delete(optIdx, e.FileName)
+				optChanged = true
+			}
 		}
 	}
 
-	// Clean up stale retention entries whose files no longer exist.
+	if coldPruned {
+		freedBytes += p.gcBlobsLocked()
+	}
+
+	// Clean up stale retention entries whose files no longer exist (live or cold).
 	for fn, rec := range records {
 		if !rec.RetainUntil.After(now) {
-			if _, err := os.Stat(p.TargetPath(fn)); os.IsNotExist(err) {
+			_, liveErr := os.Stat(p.TargetPath(fn))
+			_, coldErr := os.Stat(p.coldRecipePath(fn))
+			if os.IsNotExist(liveErr) && os.IsNotExist(coldErr) {
 				delete(records, fn)
 				recordsChanged = true
 			}
@@ -439,6 +560,9 @@ func (p *Pool) PruneWithRetention(referencedFileNames map[string]bool, force boo
 	}
 	if recordsChanged {
 		_ = p.saveRetentionLocked(records)
+	}
+	if optChanged {
+		_ = p.saveOptIndexLocked(optIdx)
 	}
 	return removed, keptRetained, freedBytes, nil
 }

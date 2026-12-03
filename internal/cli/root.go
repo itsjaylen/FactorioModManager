@@ -1261,8 +1261,17 @@ func newPoolCmd() *cobra.Command {
 			}
 			fmt.Printf("Pool Dir:            %s\n", st.Dir)
 			fmt.Printf("Cached Zips:         %d\n", st.Count)
+			fmt.Printf("Cold Deduped:        %d\n", st.ColdCount)
 			fmt.Printf("Retained (Rollback): %d\n", st.RetainedCount)
-			fmt.Printf("Total Size:          %s\n", formatBytes(st.TotalBytes))
+			fmt.Printf("Optimized Zips:      %d\n", st.OptimizedCount)
+			fmt.Printf("Total Size:          %s", formatBytes(st.TotalBytes))
+			if st.BlobBytes > 0 {
+				fmt.Printf(" (cold blobs: %s)", formatBytes(st.BlobBytes))
+			}
+			fmt.Println()
+			if st.SavedBytes > 0 {
+				fmt.Printf("Space Saved:         %s (lossless optimization + cold dedup)\n", formatBytes(st.SavedBytes))
+			}
 			return nil
 		},
 	}
@@ -1286,9 +1295,13 @@ func newPoolCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "MOD\tVERSION\tSIZE\tFILE")
+			fmt.Fprintln(tw, "MOD\tVERSION\tSIZE\tSTATE\tFILE")
 			for _, e := range entries {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.ModName, e.Version, formatBytes(e.Size), e.FileName)
+				st := "zip"
+				if e.Cold {
+					st = "cold-dedup"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.ModName, e.Version, formatBytes(e.Size), st, e.FileName)
 			}
 			return tw.Flush()
 		},
@@ -1344,7 +1357,89 @@ func newPoolCmd() *cobra.Command {
 	}
 	pruneCmd.Flags().BoolVar(&forcePrune, "force", false, "Delete unreferenced zips even if still inside the retention window")
 
-	poolCmd.AddCommand(statsCmd, listCmd, ingestCmd, pruneCmd)
+	var optMode string
+	var optLevel int
+	var optForce, optDryRun, optDedup, optNoDedup, optDedupAll bool
+	optimizeCmd := &cobra.Command{
+		Use:     "optimize",
+		Aliases: []string{"compress", "dedup"},
+		Short:   "Smart lossless compression (oxipng + DEFLATE-9) and file-level cold deduplication for the Mod Cache Pool",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+
+			opts := app.mgr.DefaultOptimizeOptions()
+			if optMode != "" {
+				opts.Mode = optMode
+			}
+			if optLevel > 0 {
+				opts.Level = optLevel
+			}
+			opts.Force = optForce
+			opts.DryRun = optDryRun
+			if optDedup {
+				opts.ColdDedup = true
+			}
+			if optNoDedup {
+				opts.ColdDedup = false
+			}
+			if optDedupAll {
+				opts.ColdDedup = true
+				opts.ForceColdDedupAll = true
+			}
+
+			prog, finish := makeItemProgress("Optimizing")
+			res, err := app.mgr.OptimizePool(opts, prog)
+			finish()
+			if err != nil {
+				return err
+			}
+
+			action := "Optimized"
+			if optDryRun {
+				action = "Would optimize"
+			}
+			engine := res.EffectiveMode
+			if res.OxipngUsed {
+				engine = fmt.Sprintf("oxipng (-o%d) + DEFLATE-9", opts.Level)
+			} else if engine == "zip" {
+				engine = "DEFLATE-9 (pure Go; install oxipng for 15-35% extra PNG savings)"
+			}
+			fmt.Printf("Compression engine: %s\n", engine)
+			fmt.Printf("%s %d of %d pooled zip(s) (skipped=%d, no-gain=%d, PNGs=%d)\n",
+				action, res.Optimized, res.Scanned, res.Skipped, res.NoGain, res.PNGsOptimized)
+			if res.BytesBefore > res.BytesAfter {
+				saved := res.BytesBefore - res.BytesAfter
+				pct := float64(saved) * 100.0 / float64(res.BytesBefore)
+				fmt.Printf("Archive savings:    %s -> %s (%s saved, %.1f%%)\n",
+					formatBytes(res.BytesBefore), formatBytes(res.BytesAfter), formatBytes(saved), pct)
+			}
+			if res.ColdDeduped > 0 {
+				fmt.Printf("Cold deduped:       %d inactive version(s) (%s saved via pool/blobs/)\n",
+					res.ColdDeduped, formatBytes(res.ColdSavedBytes))
+			}
+			if res.BytesSaved() == 0 {
+				fmt.Println("Pool is already well-optimized (0 additional bytes saved).")
+			}
+			for _, w := range res.Warnings {
+				fmt.Printf("Warning: %s\n", w)
+			}
+			return nil
+		},
+	}
+	optimizeCmd.Flags().StringVar(&optMode, "mode", "", "Override mode: auto, zip, oxipng, or off")
+	optimizeCmd.Flags().IntVar(&optLevel, "level", 0, "Override oxipng effort level (1-6)")
+	optimizeCmd.Flags().BoolVar(&optForce, "force", false, "Re-check already-optimized archives and small zips")
+	optimizeCmd.Flags().BoolVar(&optDryRun, "dry-run", false, "Preview savings without modifying files")
+	optimizeCmd.Flags().BoolVar(&optDedup, "dedup", false, "Run cold file-level dedup on inactive/retained versions")
+	optimizeCmd.Flags().BoolVar(&optNoDedup, "no-dedup", false, "Skip cold file-level dedup")
+	optimizeCmd.Flags().BoolVar(&optDedupAll, "dedup-all", false, "Cold-deduplicate even single inactive versions")
+	_ = optimizeCmd.RegisterFlagCompletionFunc("mode", completeCompressionMode)
+
+	poolCmd.AddCommand(statsCmd, listCmd, ingestCmd, optimizeCmd, pruneCmd)
 	return poolCmd
 }
 
@@ -1466,6 +1561,18 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Retention Max Snapshots: %d per pack\n", app.cfg.Retention.EffectiveMaxSnapshots())
 			fmt.Printf("Auto Snapshot on Update: %v\n", app.cfg.Retention.IsAutoSnapshotOnUpdate())
 			fmt.Printf("Auto Prune Pool:         %v\n", app.cfg.Retention.IsAutoPrune())
+			oxi := app.cfg.Compression.ResolveOxipng()
+			if oxi == "" {
+				oxi = "not found (using pure-Go DEFLATE-9)"
+			}
+			fmt.Printf("Compression Enabled:     %v\n", app.cfg.Compression.IsEnabled())
+			fmt.Printf("Compression Mode:        %s (auto|zip|oxipng|off)\n", app.cfg.Compression.EffectiveMode())
+			fmt.Printf("Compression Level:       %d (1-6)\n", app.cfg.Compression.EffectiveLevel())
+			fmt.Printf("Compression Min Size:    %d MiB\n", app.cfg.Compression.EffectiveMinSizeMB())
+			fmt.Printf("Compression Min Savings: %d%%\n", app.cfg.Compression.EffectiveMinSavingsPercent())
+			fmt.Printf("Auto Optimize on Ingest: %v\n", app.cfg.Compression.IsAutoOptimizeOnIngest())
+			fmt.Printf("Cold Version Dedup:      %v (auto after update: %v)\n", app.cfg.Compression.IsColdDedupEnabled(), app.cfg.Compression.IsAutoColdDedup())
+			fmt.Printf("Oxipng Binary:           %s\n", oxi)
 			fmt.Printf("Active Pack:             %s\n", app.cfg.ActivePack)
 			if creds.Username != "" {
 				fmt.Printf("Credentials:             %s (from %s)\n", creds.Username, creds.Source)
@@ -1500,6 +1607,15 @@ Available keys:
   retention-max-snapshots  Max CoW snapshots kept per pack
   retention-auto-snapshot  true/false: auto-snapshot pack before 'pack update'
   retention-auto-prune     true/false: auto-prune expired zips after updates
+  compression-enabled      true/false: enable smart lossless compression & dedup
+  compression-mode         auto (oxipng if installed, else deflate-9), zip, oxipng, or off
+  compression-level        oxipng effort level (1-6, default 2)
+  compression-min-size-mb  skip optimizing zips smaller than this MiB threshold (default 1)
+  compression-min-savings  minimum % savings required to replace a zip (default 2)
+  compression-auto-optimize true/false: auto-optimize newly downloaded zips on ingest
+  compression-cold-dedup   true/false: file-level dedup for inactive/retained versions
+  compression-auto-dedup   true/false: auto cold-dedup superseded versions after updates
+  compression-oxipng-path  optional custom path to oxipng binary
 `),
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeConfigSet,
@@ -1615,6 +1731,57 @@ Available keys:
 					return err
 				}
 				cfg.Retention.AutoPrune = b
+			case "compression-enabled":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Compression.Enabled = b
+			case "compression-mode":
+				switch strings.ToLower(val) {
+				case "auto", "zip", "oxipng", "off":
+					cfg.Compression.Mode = strings.ToLower(val)
+				default:
+					return fmt.Errorf("compression-mode must be one of: auto, zip, oxipng, off")
+				}
+			case "compression-level":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 1 || n > 6 {
+					return fmt.Errorf("compression-level must be between 1 and 6")
+				}
+				cfg.Compression.Level = n
+			case "compression-min-size-mb":
+				n, err := strconv.Atoi(val)
+				if err != nil || n <= 0 {
+					return fmt.Errorf("compression-min-size-mb must be a positive integer")
+				}
+				cfg.Compression.MinSizeMB = n
+			case "compression-min-savings":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 1 || n > 90 {
+					return fmt.Errorf("compression-min-savings must be between 1 and 90")
+				}
+				cfg.Compression.MinSavingsPercent = n
+			case "compression-auto-optimize":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Compression.AutoOptimizeOnIngest = b
+			case "compression-cold-dedup":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Compression.ColdDedup = b
+			case "compression-auto-dedup":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Compression.AutoColdDedup = b
+			case "compression-oxipng-path":
+				cfg.Compression.OxipngPath = val
 			default:
 				return fmt.Errorf("unknown config key %q (run `fmm config set --help` to list all keys)", key)
 			}
