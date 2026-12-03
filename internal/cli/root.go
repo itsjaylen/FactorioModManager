@@ -191,9 +191,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack info
 	infoCmd := &cobra.Command{
-		Use:   "info <pack>",
-		Short: "Show details and mods in a modpack",
-		Args:  cobra.ExactArgs(1),
+		Use:               "info <pack>",
+		Short:             "Show details and mods in a modpack",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -230,9 +231,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack clone
 	cloneCmd := &cobra.Command{
-		Use:   "clone <source-pack> <new-name>",
-		Short: "Clone an existing modpack (including local mods and mod-settings.dat)",
-		Args:  cobra.ExactArgs(2),
+		Use:               "clone <source-pack> <new-name>",
+		Short:             "Clone an existing modpack (including local mods and mod-settings.dat)",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -250,10 +252,11 @@ func newPackCmd() *cobra.Command {
 
 	// pack delete
 	deleteCmd := &cobra.Command{
-		Use:     "delete <pack>",
-		Aliases: []string{"rm"},
-		Short:   "Delete a modpack permanently",
-		Args:    cobra.ExactArgs(1),
+		Use:               "delete <pack>",
+		Aliases:           []string{"rm"},
+		Short:             "Delete a modpack permanently",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -270,9 +273,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack activate
 	activateCmd := &cobra.Command{
-		Use:   "activate <pack>",
-		Short: "Activate a modpack as Factorio's live mods/ directory (safely backs up existing mods/)",
-		Args:  cobra.ExactArgs(1),
+		Use:               "activate <pack>",
+		Short:             "Activate a modpack as Factorio's live mods/ directory (safely backs up existing mods/)",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -293,9 +297,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack launch
 	launchCmd := &cobra.Command{
-		Use:   "launch <pack> [-- factorio-args...]",
-		Short: "Launch Factorio directly with --mod-directory pointing at this pack",
-		Args:  cobra.MinimumNArgs(1),
+		Use:               "launch <pack> [-- factorio-args...]",
+		Short:             "Launch Factorio directly with --mod-directory pointing at this pack",
+		Args:              cobra.MinimumNArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -385,9 +390,10 @@ func newPackCmd() *cobra.Command {
 	// pack export
 	var exportIncludeLocal bool
 	exportCmd := &cobra.Command{
-		Use:   "export <pack> <output-file>",
-		Short: "Export a modpack as .json manifest or .zip bundle (optionally bundling local non-uploaded mods)",
-		Args:  cobra.ExactArgs(2),
+		Use:               "export <pack> <output-file>",
+		Short:             "Export a modpack as .json manifest or .zip bundle (optionally bundling local non-uploaded mods)",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenFile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -412,9 +418,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack check
 	checkCmd := &cobra.Command{
-		Use:   "check <pack>",
-		Short: "Check enabled mods (builtin, portal, and local) for missing deps and conflicts",
-		Args:  cobra.ExactArgs(1),
+		Use:               "check <pack>",
+		Short:             "Check enabled mods (builtin, portal, and local) for missing deps and conflicts",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -448,9 +455,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack fix-deps
 	fixDepsCmd := &cobra.Command{
-		Use:   "fix-deps <pack>",
-		Short: "Enable disabled required deps and download missing portal deps (gracefully skips non-uploaded mods)",
-		Args:  cobra.ExactArgs(1),
+		Use:               "fix-deps <pack>",
+		Short:             "Enable disabled required deps and download missing portal deps (gracefully skips non-uploaded mods)",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -466,9 +474,10 @@ func newPackCmd() *cobra.Command {
 	// pack update
 	var checkOnly bool
 	updateCmd := &cobra.Command{
-		Use:   "update <pack>",
-		Short: "Check for or install portal updates (safely skips local/non-uploaded mods)",
-		Args:  cobra.ExactArgs(1),
+		Use:               "update <pack>",
+		Short:             "Check for or install portal updates (safely skips local/non-uploaded mods)",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -500,9 +509,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack set-version
 	setVersionCmd := &cobra.Command{
-		Use:   "set-version <pack> <factorio-version>",
-		Short: "Change a modpack's target Factorio version (e.g. 2.1)",
-		Args:  cobra.ExactArgs(2),
+		Use:               "set-version <pack> <factorio-version>",
+		Short:             "Change a modpack's target Factorio version (e.g. 2.1)",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -520,9 +530,10 @@ func newPackCmd() *cobra.Command {
 
 	// pack copy-settings
 	copySettingsCmd := &cobra.Command{
-		Use:   "copy-settings <from-pack> <to-pack>",
-		Short: "Copy mod-settings.dat (startup & runtime mod configs) from one pack to another",
-		Args:  cobra.ExactArgs(2),
+		Use:               "copy-settings <from-pack> <to-pack>",
+		Short:             "Copy mod-settings.dat (startup & runtime mod configs) from one pack to another",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeTwoPacks,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -557,10 +568,11 @@ func newSettingsCmd() *cobra.Command {
 	// settings list
 	var listScope, listFilter string
 	listCmd := &cobra.Command{
-		Use:     "list <pack>",
-		Aliases: []string{"ls"},
-		Short:   "List mod settings saved inside a pack's mod-settings.dat",
-		Args:    cobra.ExactArgs(1),
+		Use:               "list <pack>",
+		Aliases:           []string{"ls"},
+		Short:             "List mod settings saved inside a pack's mod-settings.dat",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -594,13 +606,15 @@ func newSettingsCmd() *cobra.Command {
 	}
 	listCmd.Flags().StringVar(&listScope, "scope", "", "Filter by scope: startup, runtime-global, or runtime-per-user")
 	listCmd.Flags().StringVar(&listFilter, "filter", "", "Filter settings containing substring")
+	_ = listCmd.RegisterFlagCompletionFunc("scope", completeSettingScope)
 
 	// settings set
 	var setScope, setType string
 	setCmd := &cobra.Command{
-		Use:   "set <pack> <setting-name> <value>",
-		Short: "Edit (or add) a mod setting in a pack's mod-settings.dat (auto-backs up mod-settings.dat.bak)",
-		Args:  cobra.ExactArgs(3),
+		Use:               "set <pack> <setting-name> <value>",
+		Short:             "Edit (or add) a mod setting in a pack's mod-settings.dat (auto-backs up mod-settings.dat.bak)",
+		Args:              cobra.ExactArgs(3),
+		ValidArgsFunction: completePackThenSettings,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -624,14 +638,17 @@ func newSettingsCmd() *cobra.Command {
 	}
 	setCmd.Flags().StringVar(&setScope, "scope", "startup", "Setting scope: startup, runtime-global, or runtime-per-user")
 	setCmd.Flags().StringVar(&setType, "type", "auto", "Value type: auto (preserves existing type), bool, int, uint, double, string, color")
+	_ = setCmd.RegisterFlagCompletionFunc("scope", completeSettingScope)
+	_ = setCmd.RegisterFlagCompletionFunc("type", completeSettingType)
 
 	// settings delete
 	var delScope string
 	delCmd := &cobra.Command{
-		Use:     "delete <pack> <setting-name>",
-		Aliases: []string{"rm", "reset"},
-		Short:   "Remove a setting from mod-settings.dat so Factorio resets it to the mod default",
-		Args:    cobra.ExactArgs(2),
+		Use:               "delete <pack> <setting-name>",
+		Aliases:           []string{"rm", "reset"},
+		Short:             "Remove a setting from mod-settings.dat so Factorio resets it to the mod default",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenSettings,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -656,12 +673,14 @@ func newSettingsCmd() *cobra.Command {
 		},
 	}
 	delCmd.Flags().StringVar(&delScope, "scope", "startup", "Setting scope: startup, runtime-global, or runtime-per-user")
+	_ = delCmd.RegisterFlagCompletionFunc("scope", completeSettingScope)
 
 	// settings copy
 	copyCmd := &cobra.Command{
-		Use:   "copy <from-pack> <to-pack>",
-		Short: "Copy mod-settings.dat from one pack to another",
-		Args:  cobra.ExactArgs(2),
+		Use:               "copy <from-pack> <to-pack>",
+		Short:             "Copy mod-settings.dat from one pack to another",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeTwoPacks,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -678,9 +697,10 @@ func newSettingsCmd() *cobra.Command {
 
 	// settings export
 	exportCmd := &cobra.Command{
-		Use:   "export <pack> <output.json>",
-		Short: "Export decoded mod-settings.dat to human-readable JSON",
-		Args:  cobra.ExactArgs(2),
+		Use:               "export <pack> <output.json>",
+		Short:             "Export decoded mod-settings.dat to human-readable JSON",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenFile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -720,10 +740,11 @@ func newModCmd() *cobra.Command {
 	}
 
 	listCmd := &cobra.Command{
-		Use:     "list <pack>",
-		Aliases: []string{"ls"},
-		Short:   "List all mods in a modpack",
-		Args:    cobra.ExactArgs(1),
+		Use:               "list <pack>",
+		Aliases:           []string{"ls"},
+		Short:             "List all mods in a modpack",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -743,9 +764,10 @@ func newModCmd() *cobra.Command {
 	}
 
 	enableCmd := &cobra.Command{
-		Use:   "enable <pack> <mod...>",
-		Short: "Enable one or more mods in a modpack",
-		Args:  cobra.MinimumNArgs(2),
+		Use:               "enable <pack> <mod...>",
+		Short:             "Enable one or more mods in a modpack",
+		Args:              cobra.MinimumNArgs(2),
+		ValidArgsFunction: completePackThenMods("disabled", true),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -761,9 +783,10 @@ func newModCmd() *cobra.Command {
 	}
 
 	disableCmd := &cobra.Command{
-		Use:   "disable <pack> <mod...>",
-		Short: "Disable one or more mods in a modpack",
-		Args:  cobra.MinimumNArgs(2),
+		Use:               "disable <pack> <mod...>",
+		Short:             "Disable one or more mods in a modpack",
+		Args:              cobra.MinimumNArgs(2),
+		ValidArgsFunction: completePackThenMods("enabled", true),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -779,9 +802,10 @@ func newModCmd() *cobra.Command {
 	}
 
 	toggleCmd := &cobra.Command{
-		Use:   "toggle <pack> <mod>",
-		Short: "Toggle a mod's enabled state",
-		Args:  cobra.ExactArgs(2),
+		Use:               "toggle <pack> <mod>",
+		Short:             "Toggle a mod's enabled state",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenMods("all", false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -803,10 +827,11 @@ func newModCmd() *cobra.Command {
 
 	var noDeps bool
 	installCmd := &cobra.Command{
-		Use:     "install <pack> <mod...>",
-		Aliases: []string{"add"},
-		Short:   "Download and install mod(s) from the Factorio Mod Portal with automatic dependency resolution",
-		Args:    cobra.MinimumNArgs(2),
+		Use:               "install <pack> <mod...>",
+		Aliases:           []string{"add"},
+		Short:             "Download and install mod(s) from the Factorio Mod Portal with automatic dependency resolution",
+		Args:              cobra.MinimumNArgs(2),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -822,9 +847,10 @@ func newModCmd() *cobra.Command {
 
 	var localSymlink bool
 	addLocalCmd := &cobra.Command{
-		Use:   "add-local <pack> <path-to-zip-or-dir>",
-		Short: "Add a non-uploaded local mod (.zip archive or unpacked directory) to a modpack",
-		Args:  cobra.ExactArgs(2),
+		Use:               "add-local <pack> <path-to-zip-or-dir>",
+		Short:             "Add a non-uploaded local mod (.zip archive or unpacked directory) to a modpack",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenFile,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -854,10 +880,11 @@ func newModCmd() *cobra.Command {
 	addLocalCmd.Flags().BoolVar(&localSymlink, "symlink", false, "Symlink instead of copying (ideal for active local mod development)")
 
 	removeCmd := &cobra.Command{
-		Use:     "remove <pack> <mod>",
-		Aliases: []string{"rm"},
-		Short:   "Remove a mod from a modpack",
-		Args:    cobra.ExactArgs(2),
+		Use:               "remove <pack> <mod>",
+		Aliases:           []string{"rm"},
+		Short:             "Remove a mod from a modpack",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenMods("non-builtin", false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -873,9 +900,10 @@ func newModCmd() *cobra.Command {
 	}
 
 	historyCmd := &cobra.Command{
-		Use:   "history <pack> [mod]",
-		Short: "Show retained previous mod versions available for rollback",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:               "history <pack> [mod]",
+		Short:             "Show retained previous mod versions available for rollback",
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completePackThenMods("non-builtin", false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -928,9 +956,10 @@ func newModCmd() *cobra.Command {
 	}
 
 	rollbackCmd := &cobra.Command{
-		Use:   "rollback <pack> <mod> [version]",
-		Short: "Roll back a mod to its previous (or specified) retained version from the Mod Cache Pool",
-		Args:  cobra.RangeArgs(2, 3),
+		Use:               "rollback <pack> <mod> [version]",
+		Short:             "Roll back a mod to its previous (or specified) retained version from the Mod Cache Pool",
+		Args:              cobra.RangeArgs(2, 3),
+		ValidArgsFunction: completePackThenMods("rollback", false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -965,9 +994,10 @@ func newSnapshotCmd() *cobra.Command {
 
 	var snapLabel string
 	createCmd := &cobra.Command{
-		Use:   "create <pack>",
-		Short: "Create a deduplicated CoW snapshot of a modpack (mods, versions, mod-list.json, mod-settings.dat)",
-		Args:  cobra.ExactArgs(1),
+		Use:               "create <pack>",
+		Short:             "Create a deduplicated CoW snapshot of a modpack (mods, versions, mod-list.json, mod-settings.dat)",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -988,10 +1018,11 @@ func newSnapshotCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&snapLabel, "label", "", "Optional label for the snapshot (e.g. before-update)")
 
 	listCmd := &cobra.Command{
-		Use:     "list <pack>",
-		Aliases: []string{"ls"},
-		Short:   "List snapshots for a modpack",
-		Args:    cobra.ExactArgs(1),
+		Use:               "list <pack>",
+		Aliases:           []string{"ls"},
+		Short:             "List snapshots for a modpack",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -1021,9 +1052,10 @@ func newSnapshotCmd() *cobra.Command {
 	}
 
 	restoreCmd := &cobra.Command{
-		Use:   "restore <pack> <snapshot-id>",
-		Short: "Restore an entire modpack (all mod versions, mod-list.json, mod-settings.dat) from a snapshot",
-		Args:  cobra.ExactArgs(2),
+		Use:               "restore <pack> <snapshot-id>",
+		Short:             "Restore an entire modpack (all mod versions, mod-list.json, mod-settings.dat) from a snapshot",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenSnapshots,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -1045,10 +1077,11 @@ func newSnapshotCmd() *cobra.Command {
 	}
 
 	deleteCmd := &cobra.Command{
-		Use:     "delete <pack> <snapshot-id>",
-		Aliases: []string{"rm"},
-		Short:   "Delete a modpack snapshot",
-		Args:    cobra.ExactArgs(2),
+		Use:               "delete <pack> <snapshot-id>",
+		Aliases:           []string{"rm"},
+		Short:             "Delete a modpack snapshot",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenSnapshots,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
@@ -1157,6 +1190,7 @@ func newPortalCmd() *cobra.Command {
 	searchCmd.Flags().StringVar(&searchVer, "version", "", "Filter by Factorio version (e.g. 2.0)")
 	searchCmd.Flags().StringVar(&searchSort, "sort", "downloads", "Sort order: downloads, updated, score, name")
 	searchCmd.Flags().IntVar(&searchLimit, "limit", 25, "Maximum number of results to display")
+	_ = searchCmd.RegisterFlagCompletionFunc("sort", completePortalSort)
 
 	var infoRefresh bool
 	infoCmd := &cobra.Command{
@@ -1467,7 +1501,8 @@ Available keys:
   retention-auto-snapshot  true/false: auto-snapshot pack before 'pack update'
   retention-auto-prune     true/false: auto-prune expired zips after updates
 `),
-		Args: cobra.ExactArgs(2),
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeConfigSet,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
 			if err != nil {
@@ -1609,9 +1644,10 @@ Available keys:
 	}
 
 	setKeybindCmd := &cobra.Command{
-		Use:   "set-keybind <action> <key...>",
-		Short: "Customize a TUI keybinding in ~/.config/fmm/config.json (e.g. `fmm config set-keybind launch_pack P ctrl+l`)",
-		Args:  cobra.MinimumNArgs(2),
+		Use:               "set-keybind <action> <key...>",
+		Short:             "Customize a TUI keybinding in ~/.config/fmm/config.json (e.g. `fmm config set-keybind launch_pack P ctrl+l`)",
+		Args:              cobra.MinimumNArgs(2),
+		ValidArgsFunction: completeKeybindAction,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
 			if err != nil {

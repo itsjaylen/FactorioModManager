@@ -122,7 +122,24 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `state.js
 }
 ```
 
-*(Note: on first `nix build`, replace the placeholder `vendorHash` in `flake.nix` with the `got: sha256-...` hash printed by Nix, or run `go mod vendor` and set `vendorHash = null;`.)*
+### Shell Autocompletion (Nix & Non-Nix)
+
+The Nix flake automatically generates and installs **Bash**, **Zsh**, and **Fish** completion scripts via `installShellFiles` (including live dynamic Tab-completion for your modpack IDs, installed mods, snapshot IDs, `mod-settings.dat` keys, config keys, and keybinds):
+- **NixOS / Home Manager**: works automatically as long as your shell completion is enabled (`programs.bash.completion.enable = true`, `programs.zsh.enableCompletion = true`, or `programs.fish.enable = true`).
+- **Manual / non-Nix shells**:
+  ```bash
+  # Bash (add to ~/.bashrc)
+  source <(fmm completion bash)
+
+  # Zsh (add to ~/.zshrc)
+  source <(fmm completion zsh)
+
+  # Fish
+  fmm completion fish > ~/.config/fish/completions/fmm.fish
+
+  # PowerShell (add to $PROFILE)
+  fmm completion powershell | Out-String | Invoke-Expression
+  ```
 
 ---
 

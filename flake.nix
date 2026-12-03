@@ -28,10 +28,19 @@
           # Run `nix build` once and replace with the computed sha256 if dependencies change.
           vendorHash = "sha256-GBsvKjVcuzi9KtK6Jk42vGMRIV6rVJshDXynjrrHiSU=";
 
+          nativeBuildInputs = [ pkgs.installShellFiles ];
+
           ldflags = [
             "-s"
             "-w"
           ];
+
+          postInstall = pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+            installShellCompletion --cmd fmm \
+              --bash <($out/bin/fmm completion bash) \
+              --fish <($out/bin/fmm completion fish) \
+              --zsh <($out/bin/fmm completion zsh)
+          '';
 
           meta = with pkgs.lib; {
             description = "Prism-style external Factorio ModPack Manager (TUI + CLI)";
