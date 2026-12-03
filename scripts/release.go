@@ -82,6 +82,19 @@ func cmdPackage(tag, commit, buildDate string) error {
 	ldflags := fmt.Sprintf("-s -w -X %s.Version=%s -X %s.Commit=%s -X %s.BuildDate=%s",
 		pkg, tag, pkg, commit, pkg, buildDate)
 
+	var oxipngAssets []ghAsset
+	if os.Getenv("SKIP_OXIPNG_BUNDLE") != "1" {
+		var oxiTag string
+		var oxiErr error
+		oxiTag, oxipngAssets, oxiErr = fetchLatestOxipngAssets()
+		if oxiErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not fetch oxipng release metadata (%v); packaging fmm without bundled oxipng.\n", oxiErr)
+		} else {
+			fmt.Printf("Bundling oxipng %s alongside fmm in each platform archive\n", oxiTag)
+		}
+	}
+	oxipngCache := make(map[string][]byte) // asset download URL -> extracted oxipng binary bytes
+
 	var archives []string
 	for _, t := range targets {
 		name := fmt.Sprintf("fmm_%s_%s_%s", tag, t.GOOS, t.GOARCH)
@@ -110,8 +123,35 @@ func cmdPackage(tag, commit, buildDate string) error {
 			return fmt.Errorf("go build %s/%s: %w", t.GOOS, t.GOARCH, err)
 		}
 
-		// Copy README.md and LICENSE (if present) into staging directory.
 		filesToPack := []string{binName}
+		execFiles := map[string]bool{binName: true}
+
+		// Bundle matching oxipng binary right next to fmm so lossless PNG optimization works out of the box!
+		if len(oxipngAssets) > 0 {
+			if asset, ok := matchOxipngAsset(oxipngAssets, t.GOOS, t.GOARCH); ok {
+				oxiName := "oxipng" + ext
+				binBytes, cached := oxipngCache[asset.DownloadURL]
+				if !cached {
+					var dlErr error
+					binBytes, dlErr = downloadAndExtractOxipng(asset.DownloadURL, oxiName)
+					if dlErr != nil {
+						fmt.Fprintf(os.Stderr, "Warning: failed to bundle %s for %s/%s: %v\n", asset.Name, t.GOOS, t.GOARCH, dlErr)
+					} else {
+						oxipngCache[asset.DownloadURL] = binBytes
+					}
+				}
+				if len(binBytes) > 0 {
+					if err := os.WriteFile(filepath.Join(stageDir, oxiName), binBytes, 0o755); err != nil {
+						return err
+					}
+					filesToPack = append(filesToPack, oxiName)
+					execFiles[oxiName] = true
+					fmt.Printf("  + bundled %s (%s)\n", oxiName, asset.Name)
+				}
+			}
+		}
+
+		// Copy README.md and LICENSE (if present) into staging directory.
 		for _, extra := range []string{"README.md", "LICENSE"} {
 			if data, err := os.ReadFile(extra); err == nil {
 				if err := os.WriteFile(filepath.Join(stageDir, extra), data, 0o644); err != nil {
@@ -129,7 +169,7 @@ func cmdPackage(tag, commit, buildDate string) error {
 			}
 		} else {
 			archiveName = name + ".tar.gz"
-			if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, binName); err != nil {
+			if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, execFiles); err != nil {
 				return err
 			}
 		}
@@ -156,7 +196,7 @@ func cmdPackage(tag, commit, buildDate string) error {
 	return nil
 }
 
-func writeTarGz(outPath, rootPrefix, stageDir string, files []string, execFile string) error {
+func writeTarGz(outPath, rootPrefix, stageDir string, files []string, execFiles map[string]bool) error {
 	f, err := os.Create(outPath)
 	if err != nil {
 		return err
@@ -176,7 +216,7 @@ func writeTarGz(outPath, rootPrefix, stageDir string, files []string, execFile s
 			return err
 		}
 		mode := int64(0o644)
-		if rel == execFile {
+		if execFiles[rel] {
 			mode = 0o755
 		}
 		hdr := &tar.Header{
@@ -419,4 +459,123 @@ func uploadGiteaAsset(client *http.Client, apiURL, repo, token string, releaseID
 		return fmt.Errorf("upload %s HTTP %d: %s", name, resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 	return nil
+}
+
+type ghReleaseResp struct {
+	TagName string    `json:"tag_name"`
+	Assets  []ghAsset `json:"assets"`
+}
+
+type ghAsset struct {
+	Name        string `json:"name"`
+	DownloadURL string `json:"browser_download_url"`
+}
+
+func fetchLatestOxipngAssets() (string, []ghAsset, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/oxipng/oxipng/releases/latest", nil)
+	if err != nil {
+		return "", nil, err
+	}
+	req.Header.Set("User-Agent", "fmm-release-packager")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, fmt.Errorf("github api HTTP %d", resp.StatusCode)
+	}
+	var rel ghReleaseResp
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return "", nil, err
+	}
+	return rel.TagName, rel.Assets, nil
+}
+
+func matchOxipngAsset(assets []ghAsset, goos, goarch string) (ghAsset, bool) {
+	var patterns []string
+	switch goos + "/" + goarch {
+	case "linux/amd64":
+		patterns = []string{"x86_64-unknown-linux-musl.tar.gz", "x86_64-unknown-linux-gnu.tar.gz"}
+	case "linux/arm64":
+		patterns = []string{"aarch64-unknown-linux-musl.tar.gz", "aarch64-unknown-linux-gnu.tar.gz"}
+	case "windows/amd64":
+		patterns = []string{"x86_64-pc-windows-msvc.zip"}
+	case "windows/arm64":
+		patterns = []string{"aarch64-pc-windows-msvc.zip", "x86_64-pc-windows-msvc.zip"}
+	case "darwin/amd64":
+		patterns = []string{"x86_64-apple-darwin.tar.gz", "universal-apple-darwin.tar.gz"}
+	case "darwin/arm64":
+		patterns = []string{"aarch64-apple-darwin.tar.gz", "universal-apple-darwin.tar.gz"}
+	}
+	for _, pat := range patterns {
+		for _, a := range assets {
+			if strings.HasSuffix(strings.ToLower(a.Name), pat) {
+				return a, true
+			}
+		}
+	}
+	return ghAsset{}, false
+}
+
+func downloadAndExtractOxipng(downloadURL, wantFileName string) ([]byte, error) {
+	client := &http.Client{Timeout: 2 * time.Minute}
+	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "fmm-release-packager")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download HTTP %d", resp.StatusCode)
+	}
+	archiveBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	if strings.HasSuffix(strings.ToLower(downloadURL), ".zip") {
+		zr, err := zip.NewReader(bytes.NewReader(archiveBytes), int64(len(archiveBytes)))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range zr.File {
+			if !f.FileInfo().IsDir() && strings.EqualFold(filepath.Base(f.Name), wantFileName) {
+				rc, err := f.Open()
+				if err != nil {
+					return nil, err
+				}
+				data, rerr := io.ReadAll(rc)
+				rc.Close()
+				return data, rerr
+			}
+		}
+		return nil, fmt.Errorf("%s not found inside zip", wantFileName)
+	}
+
+	gz, err := gzip.NewReader(bytes.NewReader(archiveBytes))
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if hdr.Typeflag == tar.TypeReg && strings.EqualFold(filepath.Base(hdr.Name), wantFileName) {
+			return io.ReadAll(tr)
+		}
+	}
+	return nil, fmt.Errorf("%s not found inside tar.gz", wantFileName)
 }

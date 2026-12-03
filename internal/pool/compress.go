@@ -64,6 +64,7 @@ type OptimizeOptions struct {
 	MinSizeBytes      int64  // skip zips smaller than this (default 1 MiB)
 	MinSavingsPercent int    // minimum % saved to replace zip (default 2)
 	OxipngPath        string // path to oxipng binary (empty if unavailable)
+	OxipngThreads     int    // optional thread limit per oxipng process (0 = auto from Workers)
 	Workers           int    // concurrent worker count
 	Force             bool   // re-check already-optimized archives
 	DryRun            bool   // compute savings without modifying files on disk
@@ -189,6 +190,10 @@ func isPNGExt(name string) bool {
 // OptimizeFile losslessly optimizes a single pooled .zip file according to opts.
 // It guarantees the archive never grows and validates ZIP integrity before atomic replacement.
 func (p *Pool) OptimizeFile(fileName string, opts OptimizeOptions) (replaced bool, pngs int, oldSize, newSize int64, err error) {
+	return p.optimizeFileWithStatus(fileName, opts, nil)
+}
+
+func (p *Pool) optimizeFileWithStatus(fileName string, opts OptimizeOptions, onStatus func(string)) (replaced bool, pngs int, oldSize, newSize int64, err error) {
 	mode, oxipngBin, err := ResolveEffectiveMode(opts)
 	if err != nil || mode == "off" {
 		return false, 0, 0, 0, err
@@ -243,7 +248,19 @@ func (p *Pool) OptimizeFile(fileName string, opts OptimizeOptions) (replaced boo
 		minPct = 2
 	}
 
-	tmpZip, pngCount, err := repackZipLossless(zipPath, p.dir, mode == "oxipng", oxipngBin, level)
+	oxipngThreads := opts.OxipngThreads
+	if oxipngThreads <= 0 {
+		oxipngThreads = opts.Workers
+		if oxipngThreads <= 0 {
+			oxipngThreads = 4
+		}
+	}
+
+	tmpZip, pngCount, err := repackZipLossless(zipPath, p.dir, mode == "oxipng", oxipngBin, level, oxipngThreads, func(donePNG, totalPNG int) {
+		if onStatus != nil {
+			onStatus(fmt.Sprintf("%s [PNG %d/%d]", base, donePNG, totalPNG))
+		}
+	})
 	if err != nil {
 		return false, 0, oldSize, oldSize, err
 	}
@@ -330,7 +347,7 @@ func maxInt64(a, b int64) int64 {
 }
 
 // repackZipLossless builds a losslessly optimized temp copy of zipPath and validates it.
-func repackZipLossless(zipPath, workParent string, useOxipng bool, oxipngBin string, level int) (tmpZipPath string, pngCount int, err error) {
+func repackZipLossless(zipPath, workParent string, useOxipng bool, oxipngBin string, level, oxipngThreads int, onPNGProgress func(done, total int)) (tmpZipPath string, pngCount int, err error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return "", 0, fmt.Errorf("open zip %s: %w", filepath.Base(zipPath), err)
@@ -364,18 +381,30 @@ func repackZipLossless(zipPath, workParent string, useOxipng bool, oxipngBin str
 				paths = append(paths, p)
 			}
 			sort.Strings(paths)
-			// Run oxipng in batches to avoid OS command-line length limits.
-			const batchSize = 128
+			// Run oxipng in batches to keep progress responsive and avoid OS argv limits.
+			const batchSize = 64
 			optFlag := fmt.Sprintf("-o%d", level)
+			threadArgs := []string{}
+			if oxipngThreads > 0 {
+				threadArgs = []string{"-t", fmt.Sprintf("%d", oxipngThreads)}
+			}
 			for i := 0; i < len(paths); i += batchSize {
 				end := i + batchSize
 				if end > len(paths) {
 					end = len(paths)
 				}
-				args := append([]string{optFlag, "--strip", "safe", "--quiet"}, paths[i:end]...)
+				if onPNGProgress != nil {
+					onPNGProgress(i, len(paths))
+				}
+				args := []string{optFlag, "--strip", "safe", "--quiet"}
+				args = append(args, threadArgs...)
+				args = append(args, paths[i:end]...)
 				cmd := exec.Command(oxipngBin, args...)
 				if out, runErr := cmd.CombinedOutput(); runErr != nil {
 					return "", 0, fmt.Errorf("oxipng failed: %w (%s)", runErr, strings.TrimSpace(string(out)))
+				}
+				if onPNGProgress != nil {
+					onPNGProgress(end, len(paths))
 				}
 			}
 			pngCount = len(pngFiles)
@@ -548,16 +577,25 @@ func (p *Pool) OptimizePool(activeFiles map[string]bool, opts OptimizeOptions, p
 
 	// Step 1: Optimize live .zip archives concurrently.
 	if mode != "off" && len(entries) > 0 {
-		workers := opts.Workers
-		if workers <= 0 {
-			workers = 4
+		totalWorkers := opts.Workers
+		if totalWorkers <= 0 {
+			totalWorkers = 4
 		}
-		// oxipng already multi-threads internally, so cap outer concurrency to 2 when oxipng is active.
+		workers := totalWorkers
+		// oxipng multi-threads internally, so cap outer workers to 2 and split thread budget cleanly.
 		if mode == "oxipng" && workers > 2 {
 			workers = 2
 		}
 		if workers > len(entries) {
 			workers = len(entries)
+		}
+		workerOpts := opts
+		if mode == "oxipng" && workerOpts.OxipngThreads <= 0 {
+			perWorker := totalWorkers / workers
+			if perWorker < 1 {
+				perWorker = 1
+			}
+			workerOpts.OxipngThreads = perWorker
 		}
 
 		total := len(entries)
@@ -579,7 +617,13 @@ func (p *Pool) OptimizePool(activeFiles map[string]bool, opts OptimizeOptions, p
 			go func() {
 				defer wg.Done()
 				for e := range jobs {
-					replaced, pngs, oldSz, newSz, optErr := p.OptimizeFile(e.FileName, opts)
+					var onStatus func(string)
+					if progress != nil {
+						onStatus = func(label string) {
+							progress(int(completed.Load()), total, label)
+						}
+					}
+					replaced, pngs, oldSz, newSz, optErr := p.optimizeFileWithStatus(e.FileName, workerOpts, onStatus)
 					mu.Lock()
 					if optErr != nil {
 						summary.Warnings = append(summary.Warnings, fmt.Sprintf("%s: %v", e.FileName, optErr))

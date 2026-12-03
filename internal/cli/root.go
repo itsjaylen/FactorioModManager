@@ -1968,8 +1968,8 @@ func makeItemProgress(label string) (pack.ItemProgressFunc, func()) {
 		if pct > 1 {
 			pct = 1
 		}
-		if len(item) > 28 {
-			item = item[:27] + "…"
+		if len(item) > 48 {
+			item = item[:47] + "…"
 		}
 		line := fmt.Sprintf("%s %s %3.0f%% (%d/%d) %s", label, renderBar(pct, 22), pct*100, done, total, item)
 		pad := ""

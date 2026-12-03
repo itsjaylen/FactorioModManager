@@ -153,17 +153,37 @@ func (c *CompressionConfig) IsAutoColdDedup() bool {
 	return c != nil && c.IsColdDedupEnabled() && c.AutoColdDedup != nil && *c.AutoColdDedup
 }
 
-// ResolveOxipng returns the executable path to oxipng if configured or found on PATH.
+// ResolveOxipng returns the executable path to oxipng if configured, bundled next to
+// the running fmm executable (release archives), or found on PATH (Nix wrapper / system).
 func (c *CompressionConfig) ResolveOxipng() string {
 	if c != nil && strings.TrimSpace(c.OxipngPath) != "" {
-		if p, err := exec.LookPath(strings.TrimSpace(c.OxipngPath)); err == nil {
+		custom := strings.TrimSpace(c.OxipngPath)
+		if p, err := exec.LookPath(custom); err == nil {
 			return p
 		}
-		if st, err := os.Stat(strings.TrimSpace(c.OxipngPath)); err == nil && !st.IsDir() {
-			return strings.TrimSpace(c.OxipngPath)
+		if st, err := os.Stat(custom); err == nil && !st.IsDir() {
+			return custom
 		}
 		return ""
 	}
+
+	binName := "oxipng"
+	if runtime.GOOS == "windows" {
+		binName = "oxipng.exe"
+	}
+	if exe, err := os.Executable(); err == nil {
+		dirs := []string{filepath.Dir(exe)}
+		if realExe, rerr := filepath.EvalSymlinks(exe); rerr == nil && filepath.Dir(realExe) != dirs[0] {
+			dirs = append(dirs, filepath.Dir(realExe))
+		}
+		for _, dir := range dirs {
+			cand := filepath.Join(dir, binName)
+			if st, serr := os.Stat(cand); serr == nil && !st.IsDir() {
+				return cand
+			}
+		}
+	}
+
 	if p, err := exec.LookPath("oxipng"); err == nil {
 		return p
 	}
