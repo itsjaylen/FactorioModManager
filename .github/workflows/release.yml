@@ -1,8 +1,11 @@
 name: Release
 
+# Builds Linux, Windows, and macOS (amd64 & arm64) release archives + SHA256 checksums,
+# and publishes them automatically on BOTH GitHub Actions and Gitea/Forgejo Actions.
+#
 # Triggers automatically when:
-#   1. You push a version tag: git tag v0.2.0 && git push origin v0.2.0
-#   2. You publish a release in the GitHub Releases UI
+#   1. You push a version tag: git tag v0.1.1 && git push origin v0.1.1
+#   2. You publish a release in the Releases UI
 #   3. You run this workflow manually from Actions -> Release -> Run workflow
 on:
   push:
@@ -14,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create or rebuild (e.g. v0.2.0)"
+        description: "Release tag to create or rebuild (e.g. v0.1.1)"
         required: true
         type: string
 
@@ -25,28 +28,24 @@ env:
   CGO_ENABLED: "0"
 
 jobs:
-  meta:
-    name: Resolve Release Metadata
+  release:
+    name: Build & Publish Release (Linux, Windows, macOS)
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.resolve.outputs.tag }}
-      ref: ${{ steps.resolve.outputs.ref }}
-      prerelease: ${{ steps.resolve.outputs.prerelease }}
     steps:
-      - name: Resolve tag and checkout ref
-        id: resolve
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
         shell: bash
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
-            REF="${{ github.ref }}"
           elif [ "${{ github.event_name }}" = "release" ]; then
             TAG="${{ github.event.release.tag_name }}"
-            REF="refs/tags/${TAG}"
           else
             TAG="${{ github.ref_name }}"
-            REF="${{ github.ref }}"
           fi
 
           PRERELEASE="false"
@@ -55,120 +54,106 @@ jobs:
           fi
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "Releasing tag=${TAG} prerelease=${PRERELEASE} on ${{ github.server_url }}"
 
-  test:
-    name: Test
-    needs: meta
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.meta.outputs.ref }}
+      - name: Ensure PATH and tar for setup-go
+        id: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          for d in /usr/local/bin /usr/bin /bin /run/current-system/sw/bin /nix/var/nix/profiles/default/bin; do
+            if [ -d "$d" ]; then
+              echo "$d" >> "$GITHUB_PATH"
+              export PATH="$d:$PATH"
+            fi
+          done
 
-      - uses: actions/setup-go@v5
+          if ! command -v tar >/dev/null 2>&1; then
+            SUDO=""
+            if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+              SUDO="sudo"
+            fi
+            if command -v apt-get >/dev/null 2>&1; then
+              $SUDO apt-get update && $SUDO apt-get install -y --no-install-recommends tar gzip ca-certificates
+            elif command -v apk >/dev/null 2>&1; then
+              $SUDO apk add --no-cache tar gzip ca-certificates
+            elif command -v dnf >/dev/null 2>&1; then
+              $SUDO dnf install -y tar gzip ca-certificates
+            elif command -v yum >/dev/null 2>&1; then
+              $SUDO yum install -y tar gzip ca-certificates
+            fi
+          fi
+
+          if command -v tar >/dev/null 2>&1; then
+            echo "Found tar: $(command -v tar)"
+            echo "has_tar=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tar not found in PATH"
+            echo "has_tar=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Go
+        if: steps.tools.outputs.has_tar == 'true'
+        uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           check-latest: true
-          cache: true
+          cache: false
+
+      - name: Verify Go toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v go >/dev/null 2>&1; then
+            echo "Error: neither tar (for actions/setup-go) nor pre-installed go was found on this runner." >&2
+            echo "Add tar (e.g. pkgs.gnutar on NixOS or apt-get install tar) to your runner environment." >&2
+            exit 1
+          fi
+          go version
 
       - name: Run tests
-        env:
-          CGO_ENABLED: "1" # race detector requires CGO
-        run: go test -race ./...
-
-  build:
-    name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
-    needs: [meta, test]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { goos: linux,   goarch: amd64 }
-          - { goos: linux,   goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: windows, goarch: arm64 }
-          - { goos: darwin,  goarch: amd64 }
-          - { goos: darwin,  goarch: arm64 }
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.meta.outputs.ref }}
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Build archive
         shell: bash
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          PKG="github.com/jaylen/factorio-modpackmanager/internal/cli"
-          COMMIT="$(git rev-parse --short HEAD)"
-          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          EXT=""
-          if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
-
-          NAME="fmm_${TAG}_${GOOS}_${GOARCH}"
-          mkdir -p "dist/${NAME}"
-
-          LDFLAGS="-s -w -X ${PKG}.Version=${TAG} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildDate=${DATE}"
-          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${NAME}/fmm${EXT}" ./cmd/fmm
-
-          cp README.md "dist/${NAME}/"
-          [ -f LICENSE ] && cp LICENSE "dist/${NAME}/" || true
-
-          cd dist
-          if [ "$GOOS" = "windows" ]; then
-            if ! command -v zip >/dev/null 2>&1; then
-              sudo apt-get update && sudo apt-get install -y zip
-            fi
-            zip -rq "${NAME}.zip" "${NAME}"
+          if command -v gcc >/dev/null 2>&1 && [ ! -e /etc/NIXOS ]; then
+            CGO_ENABLED=1 go test -race ./...
           else
-            tar -czf "${NAME}.tar.gz" "${NAME}"
+            CGO_ENABLED=0 go test ./...
           fi
-          rm -rf "${NAME}"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fmm-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*
-          if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    needs: [meta, build]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Generate checksums
-        working-directory: dist
+      - name: Build & package all platforms (Linux, Windows, macOS)
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum *.tar.gz *.zip > checksums.txt
-          cat checksums.txt
+          go run scripts/release.go package \
+            "${{ steps.meta.outputs.tag }}" \
+            "${{ steps.meta.outputs.commit }}" \
+            "${{ steps.meta.outputs.build_date }}"
 
-      - name: Publish release assets
+      - name: Publish release (GitHub)
+        if: github.server_url == 'https://github.com'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.meta.outputs.tag }}
+          tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: FMM ${{ needs.meta.outputs.tag }}
+          name: FMM ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
-          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
-          make_latest: ${{ needs.meta.outputs.prerelease != 'true' }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.prerelease != 'true' }}
           fail_on_unmatched_files: true
           files: dist/*
+
+      - name: Publish release (Gitea / Forgejo)
+        if: github.server_url != 'https://github.com'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          go run scripts/release.go publish-gitea \
+            "${{ steps.meta.outputs.tag }}" \
+            "${{ github.sha }}" \
+            "${{ steps.meta.outputs.prerelease }}"

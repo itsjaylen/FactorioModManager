@@ -1,0 +1,405 @@
+//go:build ignore
+
+// Release packaging and Gitea/Forgejo release publishing helper.
+// Uses only the Go standard library so CI/release runners don't depend on
+// external zip/tar/jq/curl binaries.
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type target struct {
+	GOOS   string
+	GOARCH string
+}
+
+var targets = []target{
+	{GOOS: "linux", GOARCH: "amd64"},
+	{GOOS: "linux", GOARCH: "arm64"},
+	{GOOS: "windows", GOARCH: "amd64"},
+	{GOOS: "windows", GOARCH: "arm64"},
+	{GOOS: "darwin", GOARCH: "amd64"},
+	{GOOS: "darwin", GOARCH: "arm64"},
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fatalf("usage: go run scripts/release.go <package|publish-gitea> ...")
+	}
+	switch os.Args[1] {
+	case "package":
+		if len(os.Args) != 5 {
+			fatalf("usage: go run scripts/release.go package <tag> <commit> <build-date>")
+		}
+		if err := cmdPackage(os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			fatalf("package failed: %v", err)
+		}
+	case "publish-gitea":
+		if len(os.Args) != 5 {
+			fatalf("usage: go run scripts/release.go publish-gitea <tag> <sha> <prerelease:true|false>")
+		}
+		if err := cmdPublishGitea(os.Args[2], os.Args[3], os.Args[4] == "true"); err != nil {
+			fatalf("publish-gitea failed: %v", err)
+		}
+	default:
+		fatalf("unknown subcommand %q", os.Args[1])
+	}
+}
+
+func fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
+}
+
+func cmdPackage(tag, commit, buildDate string) error {
+	const pkg = "github.com/jaylen/factorio-modpackmanager/internal/cli"
+	distDir := "dist"
+	if err := os.RemoveAll(distDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		return err
+	}
+
+	ldflags := fmt.Sprintf("-s -w -X %s.Version=%s -X %s.Commit=%s -X %s.BuildDate=%s",
+		pkg, tag, pkg, commit, pkg, buildDate)
+
+	var archives []string
+	for _, t := range targets {
+		name := fmt.Sprintf("fmm_%s_%s_%s", tag, t.GOOS, t.GOARCH)
+		stageDir := filepath.Join(distDir, name)
+		if err := os.MkdirAll(stageDir, 0o755); err != nil {
+			return err
+		}
+
+		ext := ""
+		if t.GOOS == "windows" {
+			ext = ".exe"
+		}
+		binName := "fmm" + ext
+		binPath := filepath.Join(stageDir, binName)
+
+		fmt.Printf("Building %s/%s -> %s\n", t.GOOS, t.GOARCH, name)
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", binPath, "./cmd/fmm")
+		cmd.Env = append(os.Environ(),
+			"CGO_ENABLED=0",
+			"GOOS="+t.GOOS,
+			"GOARCH="+t.GOARCH,
+		)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("go build %s/%s: %w", t.GOOS, t.GOARCH, err)
+		}
+
+		// Copy README.md and LICENSE (if present) into staging directory.
+		filesToPack := []string{binName}
+		for _, extra := range []string{"README.md", "LICENSE"} {
+			if data, err := os.ReadFile(extra); err == nil {
+				if err := os.WriteFile(filepath.Join(stageDir, extra), data, 0o644); err != nil {
+					return err
+				}
+				filesToPack = append(filesToPack, extra)
+			}
+		}
+
+		var archiveName string
+		if t.GOOS == "windows" {
+			archiveName = name + ".zip"
+			if err := writeZip(filepath.Join(distDir, archiveName), name, stageDir, filesToPack); err != nil {
+				return err
+			}
+		} else {
+			archiveName = name + ".tar.gz"
+			if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, binName); err != nil {
+				return err
+			}
+		}
+		archives = append(archives, archiveName)
+		if err := os.RemoveAll(stageDir); err != nil {
+			return err
+		}
+	}
+
+	sort.Strings(archives)
+	var sumBuf bytes.Buffer
+	for _, a := range archives {
+		h, err := sha256File(filepath.Join(distDir, a))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&sumBuf, "%s  %s\n", h, a)
+	}
+	checksumPath := filepath.Join(distDir, "checksums.txt")
+	if err := os.WriteFile(checksumPath, sumBuf.Bytes(), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("\nGenerated %s:\n%s", checksumPath, sumBuf.String())
+	return nil
+}
+
+func writeTarGz(outPath, rootPrefix, stageDir string, files []string, execFile string) error {
+	f, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	gz := gzip.NewWriter(f)
+	defer gz.Close()
+
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+
+	for _, rel := range files {
+		full := filepath.Join(stageDir, rel)
+		info, err := os.Stat(full)
+		if err != nil {
+			return err
+		}
+		mode := int64(0o644)
+		if rel == execFile {
+			mode = 0o755
+		}
+		hdr := &tar.Header{
+			Name:    rootPrefix + "/" + rel,
+			Size:    info.Size(),
+			Mode:    mode,
+			ModTime: info.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		src, err := os.Open(full)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, src)
+		src.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+	}
+	return nil
+}
+
+func writeZip(outPath, rootPrefix, stageDir string, files []string) error {
+	f, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	zw := zip.NewWriter(f)
+	defer zw.Close()
+
+	for _, rel := range files {
+		full := filepath.Join(stageDir, rel)
+		info, err := os.Stat(full)
+		if err != nil {
+			return err
+		}
+		hdr, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return err
+		}
+		hdr.Name = rootPrefix + "/" + rel
+		hdr.Method = zip.Deflate
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return err
+		}
+		src, err := os.Open(full)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(w, src)
+		src.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+	}
+	return nil
+}
+
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type giteaRelease struct {
+	ID      int64        `json:"id"`
+	TagName string       `json:"tag_name"`
+	Assets  []giteaAsset `json:"assets"`
+}
+
+type giteaAsset struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func cmdPublishGitea(tag, sha string, prerelease bool) error {
+	apiURL := strings.TrimRight(os.Getenv("GITHUB_API_URL"), "/")
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY"))
+	token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	if apiURL == "" || repo == "" || token == "" {
+		return fmt.Errorf("missing required env vars GITHUB_API_URL=%q GITHUB_REPOSITORY=%q GITHUB_TOKEN(set=%v)", apiURL, repo, token != "")
+	}
+
+	client := &http.Client{Timeout: 5 * time.Minute}
+
+	// 1. Check if a release for this tag already exists.
+	var rel giteaRelease
+	getURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", apiURL, repo, url.PathEscape(tag))
+	req, err := http.NewRequest(http.MethodGet, getURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "token "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("lookup release: %w", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if err := json.Unmarshal(body, &rel); err != nil {
+			return fmt.Errorf("decode existing release: %w", err)
+		}
+		fmt.Printf("Found existing release #%d for tag %s\n", rel.ID, tag)
+	case http.StatusNotFound:
+		payload := map[string]any{
+			"tag_name":         tag,
+			"target_commitish": sha,
+			"name":             "FMM " + tag,
+			"body":             fmt.Sprintf("Pre-built **FMM %s** binaries for Linux, Windows, and macOS (`amd64` & `arm64`) plus `checksums.txt`.", tag),
+			"draft":            false,
+			"prerelease":       prerelease,
+		}
+		raw, _ := json.Marshal(payload)
+		createURL := fmt.Sprintf("%s/repos/%s/releases", apiURL, repo)
+		creq, err := http.NewRequest(http.MethodPost, createURL, bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		creq.Header.Set("Authorization", "token "+token)
+		creq.Header.Set("Content-Type", "application/json")
+		cresp, err := client.Do(creq)
+		if err != nil {
+			return fmt.Errorf("create release: %w", err)
+		}
+		cbody, _ := io.ReadAll(cresp.Body)
+		cresp.Body.Close()
+		if cresp.StatusCode < 200 || cresp.StatusCode >= 300 {
+			return fmt.Errorf("create release HTTP %d: %s", cresp.StatusCode, strings.TrimSpace(string(cbody)))
+		}
+		if err := json.Unmarshal(cbody, &rel); err != nil {
+			return fmt.Errorf("decode created release: %w", err)
+		}
+		fmt.Printf("Created release #%d for tag %s\n", rel.ID, tag)
+	default:
+		return fmt.Errorf("lookup release HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	existingAssets := make(map[string]int64, len(rel.Assets))
+	for _, a := range rel.Assets {
+		existingAssets[a.Name] = a.ID
+	}
+
+	// 2. Upload every file in dist/.
+	entries, err := os.ReadDir("dist")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		full := filepath.Join("dist", name)
+
+		// Delete existing asset of the same name so re-runs replace cleanly.
+		if oldID, ok := existingAssets[name]; ok {
+			delURL := fmt.Sprintf("%s/repos/%s/releases/%d/assets/%d", apiURL, repo, rel.ID, oldID)
+			dreq, _ := http.NewRequest(http.MethodDelete, delURL, nil)
+			dreq.Header.Set("Authorization", "token "+token)
+			if dresp, derr := client.Do(dreq); derr == nil {
+				dresp.Body.Close()
+			}
+		}
+
+		if err := uploadGiteaAsset(client, apiURL, repo, token, rel.ID, name, full); err != nil {
+			return err
+		}
+		fmt.Printf("Uploaded %s\n", name)
+	}
+	return nil
+}
+
+func uploadGiteaAsset(client *http.Client, apiURL, repo, token string, releaseID int64, name, filePath string) error {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("attachment", name)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(part, f)
+	f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+
+	uploadURL := fmt.Sprintf("%s/repos/%s/releases/%d/assets?name=%s", apiURL, repo, releaseID, url.QueryEscape(name))
+	req, err := http.NewRequest(http.MethodPost, uploadURL, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("upload %s: %w", name, err)
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("upload %s HTTP %d: %s", name, resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return nil
+}
