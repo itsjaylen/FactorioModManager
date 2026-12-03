@@ -266,6 +266,11 @@ type giteaAsset struct {
 
 func cmdPublishGitea(tag, sha string, prerelease bool) error {
 	apiURL := strings.TrimRight(os.Getenv("GITHUB_API_URL"), "/")
+	if apiURL == "" {
+		if srv := strings.TrimRight(os.Getenv("GITHUB_SERVER_URL"), "/"); srv != "" {
+			apiURL = srv + "/api/v1"
+		}
+	}
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY"))
 	token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	if apiURL == "" || repo == "" || token == "" {
@@ -296,11 +301,23 @@ func cmdPublishGitea(tag, sha string, prerelease bool) error {
 		}
 		fmt.Printf("Found existing release #%d for tag %s\n", rel.ID, tag)
 	case http.StatusNotFound:
+		notes := fmt.Sprintf(`Pre-built **FMM %s** binaries (no Go toolchain required):
+
+| Platform | Architecture | Download |
+| --- | --- | --- |
+| **Linux** | x86_64 (`+"`amd64`"+`) | `+"`fmm_%s_linux_amd64.tar.gz`"+` |
+| **Linux** | ARM64 (`+"`arm64`"+`) | `+"`fmm_%s_linux_arm64.tar.gz`"+` |
+| **Windows** | x86_64 (`+"`amd64`"+`) | `+"`fmm_%s_windows_amd64.zip`"+` |
+| **Windows** | ARM64 (`+"`arm64`"+`) | `+"`fmm_%s_windows_arm64.zip`"+` |
+| **macOS** | Apple Silicon (`+"`arm64`"+`) | `+"`fmm_%s_darwin_arm64.tar.gz`"+` |
+| **macOS** | Intel (`+"`amd64`"+`) | `+"`fmm_%s_darwin_amd64.tar.gz`"+` |
+
+SHA-256 checksums for all archives are in `+"`checksums.txt`"+`.`, tag, tag, tag, tag, tag, tag, tag)
 		payload := map[string]any{
 			"tag_name":         tag,
 			"target_commitish": sha,
 			"name":             "FMM " + tag,
-			"body":             fmt.Sprintf("Pre-built **FMM %s** binaries for Linux, Windows, and macOS (`amd64` & `arm64`) plus `checksums.txt`.", tag),
+			"body":             notes,
 			"draft":            false,
 			"prerelease":       prerelease,
 		}

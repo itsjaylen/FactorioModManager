@@ -150,7 +150,7 @@ jobs:
         if: github.server_url != 'https://github.com'
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           go run scripts/release.go publish-gitea \
