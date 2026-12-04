@@ -7,7 +7,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2e3443 transparent;
+    scrollbar-color: #46404c transparent;
   }
 
   html,
@@ -21,76 +21,81 @@
   }
 
   body {
-    background: #111318;
-    color: #e4e7ee;
+    background: #221f24;
+    color: #e5e1e8;
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Safe rendered Factorio Mod Portal Markdown styles */
 .md-body {
-  font-size: 0.84rem;
-  line-height: 1.6;
-  color: #d4d8e2;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #d6d0dc;
   word-break: break-word;
 }
 .md-body h1,
 .md-body h2,
 .md-body h3,
 .md-body h4 {
-  color: #f4f6fa;
-  font-weight: 700;
-  margin-top: 1.1em;
-  margin-bottom: 0.4em;
+  color: #f2eef6;
+  font-weight: 600;
+  margin-top: 0.9em;
+  margin-bottom: 0.35em;
   line-height: 1.3;
 }
-.md-body h1 { font-size: 1.15rem; border-bottom: 1px solid #272c38; padding-bottom: 0.25rem; }
-.md-body h2 { font-size: 1.02rem; }
-.md-body h3 { font-size: 0.92rem; }
-.md-body p { margin: 0.55em 0; }
+.md-body h1 { font-size: 1rem; border-bottom: 1px solid #3d3842; padding-bottom: 0.2rem; }
+.md-body h2 { font-size: 0.9rem; }
+.md-body h3 { font-size: 0.82rem; }
+.md-body p { margin: 0.45em 0; }
 .md-body ul,
-.md-body ol { margin: 0.5em 0; padding-left: 1.35em; }
+.md-body ol { margin: 0.4em 0; padding-left: 1.25em; }
 .md-body ul { list-style: disc; }
 .md-body ol { list-style: decimal; }
-.md-body li { margin: 0.2em 0; }
-.md-body a { color: #fbbf24; text-decoration: underline; text-underline-offset: 2px; }
-.md-body a:hover { color: #fcd34d; }
+.md-body li { margin: 0.15em 0; }
+.md-body a { color: #86d156; text-decoration: underline; text-underline-offset: 2px; }
+.md-body a:hover { color: #a1e078; }
 .md-body code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.78rem;
-  background: #1c2029;
-  border: 1px solid #2b3140;
-  border-radius: 4px;
-  padding: 0.08rem 0.35rem;
-  color: #f3b562;
+  font-size: 0.74rem;
+  background: #1b181d;
+  border: 1px solid #3d3842;
+  border-radius: 3px;
+  padding: 0.05rem 0.3rem;
+  color: #e6b86a;
 }
 .md-body pre {
-  background: #0c0e13;
-  border: 1px solid #262b36;
-  border-radius: 8px;
-  padding: 0.65rem 0.8rem;
+  background: #171419;
+  border: 1px solid #3d3842;
+  border-radius: 4px;
+  padding: 0.55rem 0.7rem;
   overflow-x: auto;
-  margin: 0.65em 0;
+  margin: 0.5em 0;
 }
 .md-body pre code {
   background: transparent;
   border: none;
   padding: 0;
-  color: #d4d8e2;
+  color: #d6d0dc;
 }
 .md-body blockquote {
-  border-left: 3px solid #f08c2b;
-  padding-left: 0.75rem;
-  color: #9ca3b5;
-  margin: 0.6em 0;
+  border-left: 2px solid #86d156;
+  padding-left: 0.65rem;
+  color: #a9a2b0;
+  margin: 0.5em 0;
 }
 .md-body hr {
   border: none;
-  border-top: 1px solid #272c38;
-  margin: 0.9em 0;
+  border-top: 1px solid #3d3842;
+  margin: 0.75em 0;
 }
 .md-body img {
   max-width: 100%;
-  border-radius: 6px;
-  margin: 0.5em 0;
+  border-radius: 4px;
+  margin: 0.45em 0;
 }

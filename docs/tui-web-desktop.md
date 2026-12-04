@@ -59,7 +59,8 @@ FMM_DESKTOP_DEBUG=1 fmm-desktop
 ```
 
 ### Shared Web & Desktop Features
-- **Modrinth-inspired modern dark UI** with left global rail (`Modpacks`, `Discover Portal`, `Pool & Storage`, `Config`), quick pack switcher, Pack Overview side panel, and a split **Play ▾** launcher menu (`Auto (steam-run)`, `Launch via Steam`, `Launch Direct`) for per-launch overrides without editing config.
+- **Prism-style native desktop UI**: top toolbar (`Add Instance`, `Instances`, `Discover`, `Pool & Folders`, `Settings`), grouped instance icon grid with right-hand vertical action sidebar (`Launch ▾` for Auto / Steam / Direct, `Activate`, `Edit`, `Check Updates`, `Snapshot`, `Copy`, `Isolated Saves`, `Delete`), and an Edit Instance workspace (`Mods`, `Deps Graph`, `Snapshots`, `Mod Settings`, `Health & Log`).
+- **Discover Mod Portal & Version Picker**: filter the Mod Portal by Factorio game version (`Pack`, `All`, `2.1`, `2.0`, `1.1`, `1.0`) and pick or switch to any specific mod release version (`mod@version`) straight from the inspector's **Versions** tab or version dropdown.
 - **Virtualized lists for massive packs**: handles 440+ mods and 3,000+ `mod-settings.dat` entries with `<5ms` tab switching, Compact/Cozy density (`web.compact`), UI zoom (`Ctrl`+`+`/`-`/`0` or `web.ui_scale`), and floating multi-select Bulk Action Bar.
 - **Offline-first cached thumbnails & cached Markdown descriptions**: extracts `thumbnail.png` straight from installed mod `.zip`/folders (0 API calls), caches Mod Portal thumbnails locally (`web.cache_thumbnails`), and caches full descriptions permanently in SQLite `mod_details` (manual `↻` refresh only).
 - **Configurable Auto-Sync** (`auto_sync_catalog`, `auto_sync_interval_hours`, `cache_ttl_hours`) — automatically keeps the SQLite catalog fresh without unnecessary API calls.

@@ -1,4 +1,4 @@
-export type NavSection = 'packs' | 'portal' | 'pool' | 'config';
+export type NavSection = 'instances' | 'edit' | 'portal' | 'pool' | 'config';
 export type PackTab = 'mods' | 'deps' | 'snaps' | 'settings' | 'health';
 export type ToastLevel = 'info' | 'success' | 'warn' | 'error';
 

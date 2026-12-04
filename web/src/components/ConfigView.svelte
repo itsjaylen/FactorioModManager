@@ -114,7 +114,7 @@
       });
       document.documentElement.style.fontSize = `${(16 * (Number(uiScale) || 100)) / 100}px`;
       localStorage.setItem('fmm_ui_zoom', String(Number(uiScale) || 100));
-      store.notify('Saved UI & Desktop settings to config.json.', 'success');
+      store.notify('Saved settings to config.json.', 'success');
       await store.refreshAll();
     } catch (e) {
       store.notify((e as Error).message, 'error');
@@ -132,293 +132,287 @@
   }
 </script>
 
-<div class="flex h-full flex-col gap-5 overflow-y-auto p-6">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <h1 class="text-xl font-bold tracking-tight text-zinc-50">FMM Configuration</h1>
-      <p class="mt-0.5 text-xs text-zinc-400">
-        Declarative config loaded from <code class="font-mono text-zinc-300">{cfg?.config_path || '~/.config/fmm/config.json'}</code>
-      </p>
+<div class="flex h-full flex-col overflow-hidden bg-[#221f24]">
+  <!-- Compact Top Header -->
+  <header class="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-[#3d3842] bg-[#28242b] px-3">
+    <div class="flex min-w-0 items-center gap-2">
+      <h1 class="text-sm font-semibold tracking-tight text-zinc-50">Configuration</h1>
+      <code class="hidden truncate font-mono text-[11px] text-zinc-500 sm:inline">
+        {cfg?.config_path || '~/.config/fmm/config.json'}
+      </code>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex shrink-0 items-center gap-2">
       {#if nixManaged}
         <span
-          class="inline-flex items-center gap-1.5 rounded-full bg-purple-500/15 px-3 py-1 text-xs font-semibold text-purple-300 ring-1 ring-purple-500/35"
+          class="inline-flex h-6 items-center gap-1 rounded bg-purple-500/15 px-2 text-[11px] font-medium text-purple-300"
         >
-          <Lock class="h-3.5 w-3.5" />
-          Nix-Managed (Read-Only /nix/store)
+          <Lock class="h-3 w-3" />
+          Nix-Managed (Read-Only)
         </span>
       {:else}
         <button
           onclick={saveSettings}
-          class="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+          class="inline-flex h-7 items-center gap-1 rounded-md bg-amber-500 px-2.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
         >
-          <Save class="h-3.5 w-3.5" />
+          <Save class="h-3 w-3" />
           Save Changes
         </button>
       {/if}
     </div>
-  </div>
+  </header>
 
-  <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-    <!-- Web UI, Density & Thumbnails -->
-    <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-5">
-      <div class="mb-3 flex items-center gap-2">
-        <Cog class="h-4 w-4 text-amber-400" />
-        <h2 class="text-sm font-bold text-zinc-100">Web UI, Density &amp; Thumbnails</h2>
-      </div>
+  <!-- Dense 2-Column Settings Grid -->
+  <div class="flex-1 overflow-y-auto p-3">
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <!-- UI, Sync & Thumbnails -->
+      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-8 items-center gap-1.5 border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <Cog class="h-3.5 w-3.5 text-amber-400" />
+          <h2 class="text-xs font-semibold text-zinc-100">UI, Auto-Sync &amp; Thumbnails</h2>
+        </div>
 
-      <div class="space-y-2.5 text-xs">
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Auto-Sync Mod Portal Catalog</div>
-            <div class="text-zinc-400">Automatically refresh SQLite catalog on startup when empty or expired (0 API calls when fresh)</div>
+        <div class="divide-y divide-[#302b34] text-xs">
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Auto-Sync Mod Portal Catalog</div>
+              <div class="text-[11px] text-zinc-500">Refresh SQLite on startup when empty or expired</div>
+            </div>
+            <input type="checkbox" bind:checked={autoSyncCatalog} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <div class="grid grid-cols-2 divide-x divide-[#302b34]">
+            <div class="flex items-center justify-between gap-2 px-3 py-2">
+              <span class="text-zinc-300">Cache TTL (h)</span>
+              <input
+                type="number"
+                min="1"
+                max="720"
+                bind:value={cacheTTLHours}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-2 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
+            <div class="flex items-center justify-between gap-2 px-3 py-2">
+              <span class="text-zinc-300" title="0 = startup check only">Periodic Sync (h)</span>
+              <input
+                type="number"
+                min="0"
+                max="720"
+                bind:value={autoSyncIntervalHours}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-2 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
           </div>
-          <input type="checkbox" bind:checked={autoSyncCatalog} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
 
-        <div class="grid grid-cols-2 gap-2.5">
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Cache TTL (hours)</div>
-            <div class="text-[11px] text-zinc-500">Freshness window</div>
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Show Mod Thumbnails</div>
+              <div class="text-[11px] text-zinc-500">Render icons in Mods, Discover &amp; Inspector</div>
+            </div>
+            <input type="checkbox" bind:checked={showThumbs} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Cache Thumbnails on Disk</div>
+              <div class="text-[11px] text-zinc-500">Persist icons locally for instant offline loads</div>
+            </div>
+            <input type="checkbox" bind:checked={cacheThumbs} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Compact Mod Rows</div>
+              <div class="text-[11px] text-zinc-500">34px single-line rows for 400+ mod packs</div>
+            </div>
+            <input type="checkbox" bind:checked={compact} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <div class="grid grid-cols-2 divide-x divide-[#302b34]">
+            <div class="flex items-center justify-between gap-2 px-3 py-2">
+              <span class="text-zinc-300">UI Scale (%)</span>
+              <input
+                type="number"
+                min="75"
+                max="130"
+                step="5"
+                bind:value={uiScale}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-2 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
+            <div class="flex items-center justify-between gap-2 px-3 py-2">
+              <span class="text-zinc-300">Thumb Cap (MiB)</span>
+              <input
+                type="number"
+                min="10"
+                max="4096"
+                bind:value={thumbCapMB}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-2 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Desktop Window & Launch Wrapper -->
+      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-8 items-center gap-1.5 border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <Monitor class="h-3.5 w-3.5 text-sky-400" />
+          <h2 class="text-xs font-semibold text-zinc-100">Desktop Window &amp; Launch Wrapper</h2>
+        </div>
+
+        <div class="divide-y divide-[#302b34] text-xs">
+          <div class="grid grid-cols-3 divide-x divide-[#302b34]">
+            <div class="flex items-center justify-between gap-1.5 px-3 py-2">
+              <span class="text-zinc-400">W</span>
+              <input
+                type="number"
+                min="400"
+                bind:value={deskWidth}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-1.5 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
+            <div class="flex items-center justify-between gap-1.5 px-3 py-2">
+              <span class="text-zinc-400">H</span>
+              <input
+                type="number"
+                min="300"
+                bind:value={deskHeight}
+                disabled={nixManaged}
+                class="h-6 w-16 rounded border border-[#443e4a] bg-[#1b181d] px-1.5 text-right font-mono text-[11px] text-zinc-100 disabled:opacity-50"
+              />
+            </div>
+            <div class="flex items-center justify-between gap-1.5 px-3 py-2">
+              <select
+                bind:value={deskStartState}
+                disabled={nixManaged}
+                class="h-6 w-full rounded border border-[#443e4a] bg-[#1b181d] px-1.5 text-[11px] text-zinc-100 disabled:opacity-50"
+              >
+                <option value="normal">normal</option>
+                <option value="maximised">maximised</option>
+                <option value="fullscreen">fullscreen</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Clear Wayland Geometry Hints</div>
+              <div class="text-[11px] text-zinc-500">Prevents tiling &amp; fullscreen gaps on Wayland</div>
+            </div>
+            <input type="checkbox" bind:checked={deskClearHints} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Disable WebKit DMABUF Renderer</div>
+              <div class="text-[11px] text-zinc-500">Avoids blank window on Wayland/NVIDIA</div>
+            </div>
+            <input type="checkbox" bind:checked={deskDisableDMABUF} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 px-3 py-2">
+            <div>
+              <div class="font-medium text-zinc-200">Frameless Window</div>
+              <div class="text-[11px] text-zinc-500">Hide OS window titlebar &amp; decorations</div>
+            </div>
+            <input type="checkbox" bind:checked={deskFrameless} disabled={nixManaged} class="h-3.5 w-3.5 accent-amber-500" />
+          </label>
+
+          <div class="px-3 py-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium text-zinc-200">Launch Wrapper</span>
+              <span class="font-mono text-[10px] text-zinc-500">auto | steam | direct | custom</span>
+            </div>
             <input
-              type="number"
-              min="1"
-              max="720"
-              bind:value={cacheTTLHours}
+              type="text"
+              placeholder="auto (steam-run on NixOS)"
+              bind:value={launchWrapper}
               disabled={nixManaged}
-              class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1 font-mono text-zinc-100 disabled:opacity-50"
+              class="mt-1.5 h-7 w-full rounded border border-[#443e4a] bg-[#1b181d] px-2 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 disabled:opacity-50"
             />
           </div>
+        </div>
+      </section>
 
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Periodic Sync (hours)</div>
-            <div class="text-[11px] text-zinc-500">0 = startup only</div>
-            <input
-              type="number"
-              min="0"
-              max="720"
-              bind:value={autoSyncIntervalHours}
-              disabled={nixManaged}
-              class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1 font-mono text-zinc-100 disabled:opacity-50"
-            />
+      <!-- Active Runtime & Policies -->
+      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-8 items-center border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <h2 class="text-xs font-semibold text-zinc-100">Active Runtime &amp; Policies</h2>
+        </div>
+        <dl class="divide-y divide-[#302b34] text-xs">
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="text-zinc-500">Factorio Version</dt>
+            <dd class="font-mono text-zinc-100">{cfg?.factorio_version}</dd>
           </div>
-        </div>
-
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Show Mod Thumbnails</div>
-            <div class="text-zinc-400">Render mod icons in Installed Mods, Discover Portal &amp; Inspector</div>
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="text-zinc-500">Link Mode / Workers</dt>
+            <dd class="font-mono text-zinc-100">{cfg?.link_mode} · {cfg?.concurrency} workers</dd>
           </div>
-          <input type="checkbox" bind:checked={showThumbs} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Cache Thumbnails Locally on Disk</div>
-            <div class="text-zinc-400">Store extracted &amp; portal icons in mutable DataDir for offline loads</div>
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="text-zinc-500">Credentials</dt>
+            <dd class="truncate font-mono text-zinc-100">
+              {ov?.username ? `${ov.username} (${ov.credentials_src})` : 'not configured'}
+            </dd>
           </div>
-          <input type="checkbox" bind:checked={cacheThumbs} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Compact Mod Rows (web.compact)</div>
-            <div class="text-zinc-400">Tighter 46px rows so more of a 440+ mod pack fits on screen</div>
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="text-zinc-500">Compression</dt>
+            <dd class="font-mono text-zinc-100">
+              {cfg?.compression.mode} L{cfg?.compression.level} · cold dedup: {cfg?.compression.cold_dedup ? 'on' : 'off'}
+            </dd>
           </div>
-          <input type="checkbox" bind:checked={compact} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <div class="grid grid-cols-2 gap-2.5">
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">UI Scale (%)</div>
-            <div class="text-[11px] text-zinc-500">75–130 (Ctrl +/-)</div>
-            <input
-              type="number"
-              min="75"
-              max="130"
-              step="5"
-              bind:value={uiScale}
-              disabled={nixManaged}
-              class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1 font-mono text-zinc-100 disabled:opacity-50"
-            />
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="text-zinc-500">Retention</dt>
+            <dd class="font-mono text-zinc-100 tabular-nums">
+              {cfg?.retention.days}d · {cfg?.retention.max_versions_per_mod} vers · {cfg?.retention.max_snapshots} snaps
+            </dd>
           </div>
-
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Thumbnail Cap (MiB)</div>
-            <div class="text-[11px] text-zinc-500">Auto-evicts oldest</div>
-            <input
-              type="number"
-              min="10"
-              max="4096"
-              bind:value={thumbCapMB}
-              disabled={nixManaged}
-              class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1 font-mono text-zinc-100 disabled:opacity-50"
-            />
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="shrink-0 text-zinc-500">Data Dir</dt>
+            <dd class="truncate font-mono text-[11px] text-zinc-300" title={cfg?.data_dir}>{cfg?.data_dir}</dd>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Desktop Window & Wayland Settings -->
-    <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-5">
-      <div class="mb-3 flex items-center gap-2">
-        <Monitor class="h-4 w-4 text-sky-400" />
-        <h2 class="text-sm font-bold text-zinc-100">Desktop App Window (fmm-desktop)</h2>
-      </div>
-
-      <div class="space-y-2.5 text-xs">
-        <div class="grid grid-cols-3 gap-2.5">
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Width</div>
-            <input
-              type="number"
-              min="400"
-              bind:value={deskWidth}
-              disabled={nixManaged}
-              class="mt-1.5 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2 py-1 font-mono text-zinc-100 disabled:opacity-50"
-            />
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="shrink-0 text-zinc-500">Factorio Data</dt>
+            <dd class="truncate font-mono text-[11px] text-zinc-300" title={cfg?.factorio_data_dir}>{cfg?.factorio_data_dir}</dd>
           </div>
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Height</div>
-            <input
-              type="number"
-              min="300"
-              bind:value={deskHeight}
-              disabled={nixManaged}
-              class="mt-1.5 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2 py-1 font-mono text-zinc-100 disabled:opacity-50"
-            />
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="shrink-0 text-zinc-500">Factorio Binary</dt>
+            <dd class="truncate font-mono text-[11px] text-zinc-300" title={cfg?.factorio_binary}>{cfg?.factorio_binary || 'auto'}</dd>
           </div>
-          <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-            <div class="font-semibold text-zinc-100">Start State</div>
-            <select
-              bind:value={deskStartState}
-              disabled={nixManaged}
-              class="mt-1.5 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2 py-1 text-zinc-100 disabled:opacity-50"
-            >
-              <option value="normal">normal</option>
-              <option value="maximised">maximised</option>
-              <option value="fullscreen">fullscreen</option>
-            </select>
+          <div class="flex justify-between gap-4 px-3 py-1.5">
+            <dt class="shrink-0 text-zinc-500">Launch Wrapper</dt>
+            <dd class="truncate font-mono text-[11px] text-zinc-300" title={cfg?.launch_wrapper || 'auto'}>
+              {cfg?.launch_wrapper || 'auto (steam-run on NixOS)'}
+            </dd>
           </div>
-        </div>
+        </dl>
+      </section>
 
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Clear Wayland Geometry Hints</div>
-            <div class="text-zinc-400">Fixes tiling &amp; fullscreen black gaps on Wayland compositors</div>
-          </div>
-          <input type="checkbox" bind:checked={deskClearHints} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Disable WebKit DMABUF Renderer on Wayland</div>
-            <div class="text-zinc-400">Prevents blank/black WebKitGTK window on Linux Wayland/NVIDIA</div>
-          </div>
-          <input type="checkbox" bind:checked={deskDisableDMABUF} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <label class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div>
-            <div class="font-semibold text-zinc-100">Frameless Window</div>
-            <div class="text-zinc-400">Hide OS window titlebar &amp; decorations</div>
-          </div>
-          <input type="checkbox" bind:checked={deskFrameless} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
-        </label>
-
-        <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
-          <div class="font-semibold text-zinc-100">Factorio Launch Wrapper</div>
-          <div class="text-[11px] text-zinc-400">
-            Leave blank for auto (<code class="font-mono text-zinc-300">steam-run</code> on NixOS), or set
-            <code class="font-mono text-zinc-300">direct</code>, <code class="font-mono text-zinc-300">steam</code>, or e.g.
-            <code class="font-mono text-zinc-300">gamemoderun steam-run</code>
-          </div>
-          <input
-            type="text"
-            placeholder="auto (uses steam-run on NixOS)"
-            bind:value={launchWrapper}
-            disabled={nixManaged}
-            class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1.5 font-mono text-zinc-100 placeholder:text-zinc-500 disabled:opacity-50"
-          />
+      <!-- NixOS / Home Manager Declarative Snippet -->
+      <section class="flex flex-col overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-8 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <h2 class="text-xs font-semibold text-purple-300">NixOS / Home Manager Snippet</h2>
+          <button
+            onclick={copyNix}
+            class="inline-flex h-6 items-center gap-1 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+          >
+            {#if copied}
+              <Check class="h-3 w-3 text-emerald-400" />
+              Copied
+            {:else}
+              <Copy class="h-3 w-3" />
+              Copy Nix
+            {/if}
+          </button>
         </div>
-      </div>
-    </section>
-
-    <!-- NixOS / Home Manager Declarative Snippet -->
-    <section class="rounded-2xl border border-purple-500/30 bg-[#151922] p-5">
-      <div class="mb-2 flex items-center justify-between">
-        <div>
-          <h2 class="text-sm font-bold text-purple-200">NixOS / Home Manager Config</h2>
-          <p class="text-[11px] text-zinc-400">
-            Drop directly into <code class="font-mono text-zinc-300">programs.fmm</code> — stays 100% declarative.
-          </p>
-        </div>
-        <button
-          onclick={copyNix}
-          class="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer"
-        >
-          {#if copied}
-            <Check class="h-3.5 w-3.5 text-emerald-400" />
-            Copied
-          {:else}
-            <Copy class="h-3.5 w-3.5" />
-            Copy Nix
-          {/if}
-        </button>
-      </div>
-      <pre
-        class="overflow-x-auto rounded-xl border border-zinc-800 bg-[#0b0d12] p-3.5 font-mono text-[11px] leading-relaxed text-zinc-300"
-      >{nixSnippet}</pre>
-    </section>
-
-    <!-- Active System & Policy Overview -->
-    <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-5">
-      <h2 class="mb-3 text-sm font-bold text-zinc-100">Active Runtime &amp; Policies</h2>
-      <dl class="divide-y divide-zinc-800/70 text-xs">
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Factorio Version</dt>
-          <dd class="font-mono text-zinc-100">{cfg?.factorio_version}</dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Link Mode / Workers</dt>
-          <dd class="font-mono text-zinc-100">{cfg?.link_mode} • {cfg?.concurrency} workers</dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Credentials</dt>
-          <dd class="font-mono text-zinc-100">
-            {ov?.username ? `${ov.username} (${ov.credentials_src})` : 'not configured'}
-          </dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Compression</dt>
-          <dd class="font-mono text-zinc-100">
-            {cfg?.compression.mode} L{cfg?.compression.level} • cold dedup: {cfg?.compression.cold_dedup ? 'on' : 'off'}
-          </dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Retention</dt>
-          <dd class="font-mono text-zinc-100">
-            {cfg?.retention.days}d • max {cfg?.retention.max_versions_per_mod} vers • max {cfg?.retention.max_snapshots} snaps
-          </dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Data Directory</dt>
-          <dd class="truncate font-mono text-zinc-300" title={cfg?.data_dir}>{cfg?.data_dir}</dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Factorio Data Dir</dt>
-          <dd class="truncate font-mono text-zinc-300" title={cfg?.factorio_data_dir}>{cfg?.factorio_data_dir}</dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Factorio Binary</dt>
-          <dd class="truncate font-mono text-zinc-300" title={cfg?.factorio_binary}>{cfg?.factorio_binary || 'auto'}</dd>
-        </div>
-        <div class="flex justify-between gap-4 py-2">
-          <dt class="text-zinc-400">Launch Wrapper</dt>
-          <dd class="truncate font-mono text-zinc-300" title={cfg?.launch_wrapper || 'auto'}>{cfg?.launch_wrapper || 'auto (steam-run on NixOS)'}</dd>
-        </div>
-      </dl>
-    </section>
+        <pre
+          class="flex-1 overflow-auto bg-[#1b181d] p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
+        >{nixSnippet}</pre>
+      </section>
+    </div>
   </div>
 </div>

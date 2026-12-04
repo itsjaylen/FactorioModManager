@@ -69,61 +69,62 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto p-5">
-  <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
+<div class="h-full overflow-y-auto bg-[#221f24] p-3">
+  <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
     <!-- CoW Snapshots -->
-    <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-4">
-      <div class="mb-3 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <Camera class="h-4 w-4 text-amber-400" />
-          <h2 class="text-sm font-bold text-zinc-100">CoW Snapshots ({snaps.length})</h2>
+    <section class="flex flex-col overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+      <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+        <div class="flex items-center gap-1.5">
+          <Camera class="h-3.5 w-3.5 text-amber-400" />
+          <h2 class="text-xs font-semibold text-zinc-100">
+            CoW Snapshots <span class="font-mono text-zinc-500 tabular-nums">({snaps.length})</span>
+          </h2>
         </div>
         <button
           onclick={createSnap}
-          class="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+          class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-2 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
         >
-          <Plus class="h-3.5 w-3.5" />
+          <Plus class="h-3 w-3" />
           Snapshot
         </button>
       </div>
 
       {#if snaps.length === 0}
-        <p class="py-10 text-center text-xs text-zinc-500">
-          No snapshots yet. Create one before large mod updates for instant rollback.
+        <p class="p-4 text-xs text-zinc-500">
+          No snapshots yet. Create one before large mod updates for instant CoW rollback.
         </p>
       {:else}
-        <div class="space-y-2">
+        <div class="divide-y divide-[#302b34]">
           {#each snaps as s (s.id)}
-            <div
-              class="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#1b202b] px-3 py-2.5"
-            >
+            <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#2e2a32]">
               <div class="min-w-0">
-                <div class="truncate text-xs font-semibold text-zinc-100">{s.label || s.id}</div>
-                <div class="mt-0.5 font-mono text-[11px] text-zinc-400">
-                  {s.id} • {s.mod_count} mods ({s.cow_files} CoW) • {fmtDate(s.created_at)}
+                <div class="truncate text-xs font-medium text-zinc-100">{s.label || s.id}</div>
+                <div class="font-mono text-[10px] text-zinc-500 tabular-nums">
+                  {s.id} · {s.mod_count} mods ({s.cow_files} CoW) · {fmtDate(s.created_at)}
                 </div>
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <button
                   onclick={() => store.openSnapshotDiffModal(s.id)}
-                  class="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
-                  title="Diff snapshot against current pack state"
+                  class="inline-flex h-6 items-center gap-1 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+                  title="Diff snapshot against current state"
                 >
                   <GitCompare class="h-3 w-3" />
                   Diff
                 </button>
                 <button
                   onclick={() => restoreSnap(s.id)}
-                  class="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                  class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-2 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
                 >
                   <RotateCcw class="h-3 w-3" />
                   Restore
                 </button>
                 <button
                   onclick={() => deleteSnap(s.id)}
-                  class="rounded-lg border border-red-500/30 bg-red-500/10 p-1 text-red-400 hover:bg-red-500/20 cursor-pointer"
+                  class="inline-flex h-6 w-6 items-center justify-center rounded border border-red-500/25 bg-red-500/10 text-red-400 hover:bg-red-500/20 cursor-pointer"
+                  title="Delete snapshot"
                 >
-                  <Trash2 class="h-3.5 w-3.5" />
+                  <Trash2 class="h-3 w-3" />
                 </button>
               </div>
             </div>
@@ -132,55 +133,52 @@
       {/if}
     </section>
 
-    <div class="space-y-5">
+    <div class="space-y-3">
       <!-- Toggle Presets -->
-      <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-4">
-        <div class="mb-1 flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <Layers class="h-4 w-4 text-sky-400" />
-            <h2 class="text-sm font-bold text-zinc-100">Toggle Presets ({presets.length})</h2>
+      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <div class="flex items-center gap-1.5">
+            <Layers class="h-3.5 w-3.5 text-sky-400" />
+            <h2 class="text-xs font-semibold text-zinc-100">
+              Toggle Presets <span class="font-mono text-zinc-500 tabular-nums">({presets.length})</span>
+            </h2>
           </div>
           <button
             onclick={savePreset}
-            class="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+            class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-2 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
           >
-            <Plus class="h-3.5 w-3.5" />
+            <Plus class="h-3 w-3" />
             Save Current
           </button>
         </div>
-        <p class="mb-3 text-xs text-zinc-400">
-          Zero-copy named enabled/disabled mod sets saved inside <code class="font-mono text-zinc-300">pack.json</code>.
-        </p>
 
         {#if presets.length === 0}
-          <p class="py-6 text-center text-xs text-zinc-500">
-            No presets saved. Save toggle sets like "solo", "co-op", or "debug".
+          <p class="p-4 text-xs text-zinc-500">
+            No presets saved. Save zero-copy mod toggle sets (e.g. solo, co-op, debug) in <code class="font-mono text-zinc-400">pack.json</code>.
           </p>
         {:else}
-          <div class="space-y-2">
+          <div class="divide-y divide-[#302b34]">
             {#each presets as p (p.name)}
               {@const enCnt = Object.values(p.enabled || {}).filter(Boolean).length}
-              <div
-                class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-[#1b202b] px-3 py-2.5"
-              >
+              <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#2e2a32]">
                 <div class="min-w-0">
-                  <div class="truncate text-xs font-semibold text-zinc-100">{p.name}</div>
-                  <div class="text-[11px] text-zinc-400">
-                    {enCnt} enabled{#if p.description} • {p.description}{/if}
+                  <div class="truncate text-xs font-medium text-zinc-100">{p.name}</div>
+                  <div class="text-[11px] text-zinc-500">
+                    <span class="font-mono tabular-nums">{enCnt}</span> enabled{#if p.description} · {p.description}{/if}
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-1">
                   <button
                     onclick={() => applyPreset(p.name)}
-                    class="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                    class="h-6 rounded bg-amber-500 px-2 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
                   >
                     Apply
                   </button>
                   <button
                     onclick={() => deletePreset(p.name)}
-                    class="rounded-lg border border-red-500/30 bg-red-500/10 p-1 text-red-400 hover:bg-red-500/20 cursor-pointer"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded border border-red-500/25 bg-red-500/10 text-red-400 hover:bg-red-500/20 cursor-pointer"
                   >
-                    <Trash2 class="h-3.5 w-3.5" />
+                    <Trash2 class="h-3 w-3" />
                   </button>
                 </div>
               </div>
@@ -190,38 +188,34 @@
       </section>
 
       <!-- Isolated Saves -->
-      <section class="rounded-2xl border border-zinc-800/80 bg-[#151922] p-4">
-        <div class="mb-1 flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <HardDrive class="h-4 w-4 text-purple-400" />
-            <h2 class="text-sm font-bold text-zinc-100">Isolated Saves</h2>
+      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
+        <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+          <div class="flex items-center gap-1.5">
+            <HardDrive class="h-3.5 w-3.5 text-purple-400" />
+            <h2 class="text-xs font-semibold text-zinc-100">Isolated Saves</h2>
           </div>
           <span
-            class="rounded-full px-2 py-0.5 text-[10px] font-semibold {isolated
+            class="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium {isolated
               ? 'bg-purple-500/15 text-purple-300'
-              : 'bg-zinc-800 text-zinc-400'}"
+              : 'bg-[#36313b] text-zinc-400'}"
           >
-            {isolated ? 'Enabled' : 'Disabled'}
+            {isolated ? 'ENABLED' : 'SHARED'}
           </span>
         </div>
-        <p class="mb-3 text-xs text-zinc-400">
-          Steam Cloud-safe per-pack saves via <code class="font-mono text-zinc-300">--config</code> (never touches
-          <code class="font-mono text-zinc-300">~/.factorio/saves</code>).
-        </p>
 
         {#if saves.length === 0}
-          <p class="py-4 text-center text-xs text-zinc-500">
-            {isolated ? 'No saves inside this pack yet.' : 'Toggle Isolated Saves in the pack header to enable.'}
+          <p class="p-4 text-xs text-zinc-500">
+            {isolated
+              ? 'No saves inside this pack yet (uses --config, never touches ~/.factorio/saves).'
+              : 'Toggle the drive icon in the pack header to isolate saves per pack.'}
           </p>
         {:else}
-          <div class="space-y-1.5">
+          <div class="divide-y divide-[#302b34]">
             {#each saves as sv}
-              <div
-                class="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#1b202b] px-3 py-2 text-xs"
-              >
-                <span class="truncate font-mono text-zinc-200">{sv.Name}</span>
-                <span class="shrink-0 text-[11px] text-zinc-400">
-                  {fmtBytes(sv.Size)} • {fmtDate(sv.ModTime)}
+              <div class="flex items-center justify-between px-3 py-1.5 text-xs hover:bg-[#2e2a32]">
+                <span class="truncate font-mono text-[11px] text-zinc-200">{sv.Name}</span>
+                <span class="shrink-0 font-mono text-[10px] text-zinc-500 tabular-nums">
+                  {fmtBytes(sv.Size)} · {fmtDate(sv.ModTime)}
                 </span>
               </div>
             {/each}

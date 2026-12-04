@@ -41,7 +41,7 @@ class AppStore {
   pack = $state<PackDetailResponse | null>(null);
   loadingPack = $state(false);
 
-  section = $state<NavSection>('packs');
+  section = $state<NavSection>('instances');
   packTab = $state<PackTab>('mods');
   inspector = $state<InspectorTarget | null>(null);
   modal = $state<ActiveModal>(null);
@@ -134,11 +134,21 @@ class AppStore {
     await this.refreshPack();
   }
 
-  async selectPack(id: string) {
+  async highlightPack(id: string) {
     this.selectedPackId = id;
-    this.section = 'packs';
+    await this.refreshPack();
+  }
+
+  async openPackEditor(id: string, tab: PackTab = 'mods') {
+    this.selectedPackId = id;
+    this.packTab = tab;
+    this.section = 'edit';
     this.inspector = null;
     await this.refreshPack();
+  }
+
+  async selectPack(id: string) {
+    await this.openPackEditor(id, 'mods');
   }
 
   inspectInstalled(mod: ModView) {

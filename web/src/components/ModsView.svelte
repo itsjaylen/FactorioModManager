@@ -9,6 +9,8 @@
     Power,
     PowerOff,
     X,
+    Rows3,
+    Rows4,
   } from '@lucide/svelte';
   import { api, modThumbnailUrl } from '../lib/api';
   import { store } from '../lib/store.svelte';
@@ -16,12 +18,11 @@
 
   type ModFilter = 'all' | 'enabled' | 'disabled' | 'pinned' | 'local' | 'stray';
 
-  const OVERSCAN = 8;
+  const OVERSCAN = 10;
 
   let compactOverride = $state<boolean | null>(null);
   const compact = $derived(compactOverride ?? !!store.overview?.web?.compact);
-  const ROW_HEIGHT = $derived(compact ? 46 : 66);
-  const CARD_HEIGHT = $derived(compact ? 40 : 60);
+  const ROW_HEIGHT = $derived(compact ? 34 : 48);
 
   let search = $state('');
   let filter = $state<ModFilter>('all');
@@ -35,6 +36,27 @@
 
   const mods = $derived(store.pack?.mods || []);
   const showThumbs = $derived(store.overview?.web?.show_thumbnails !== false);
+
+  const counts = $derived.by(() => {
+    let enabled = 0;
+    let pinned = 0;
+    let local = 0;
+    let stray = 0;
+    for (const m of mods) {
+      if (m.enabled) enabled++;
+      if (m.pinned) pinned++;
+      if (m.source === 'local') local++;
+      if (m.role === 'stray') stray++;
+    }
+    return {
+      all: mods.length,
+      enabled,
+      disabled: mods.length - enabled,
+      pinned,
+      local,
+      stray,
+    };
+  });
 
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
@@ -66,7 +88,6 @@
     filtered.length > 0 && filtered.every((m) => m.source === 'builtin' || selected[m.name])
   );
 
-  // Reset scroll when filter/search/pack changes
   $effect(() => {
     void search;
     void filter;
@@ -75,7 +96,6 @@
     scrollTop = 0;
   });
 
-  // Clear selection when pack changes
   $effect(() => {
     void store.selectedPackId;
     selected = {};
@@ -151,125 +171,141 @@
   }
 
   function roleBadgeClass(m: ModView): string {
-    if (m.source === 'builtin') return 'bg-zinc-800 text-zinc-400';
-    if (m.source === 'local') return 'bg-purple-500/15 text-purple-300';
+    if (m.source === 'builtin') return 'text-zinc-500';
+    if (m.source === 'local') return 'text-purple-300';
     switch (m.role) {
       case 'stray':
-        return 'bg-red-500/15 text-red-300';
+        return 'text-red-400';
       case 'root':
-        return 'bg-amber-500/15 text-amber-300';
+        return 'text-amber-300';
       case 'standalone':
-        return 'bg-emerald-500/15 text-emerald-300';
+        return 'text-emerald-400';
       case 'shared':
-        return 'bg-sky-500/15 text-sky-300';
+        return 'text-sky-400';
       default:
-        return 'bg-zinc-800 text-zinc-400';
+        return 'text-zinc-500';
     }
   }
 
   function roleLabel(m: ModView): string {
     if (m.source === 'builtin') return 'builtin';
     if (m.source === 'local') return 'local';
-    return m.role === 'stray' ? 'stray lib?' : m.role || 'mod';
+    return m.role === 'stray' ? 'stray?' : m.role || 'dep';
   }
 
   const filterButtons: Array<{ id: ModFilter; label: string }> = [
     { id: 'all', label: 'All' },
-    { id: 'enabled', label: 'Enabled' },
-    { id: 'disabled', label: 'Disabled' },
+    { id: 'enabled', label: 'On' },
+    { id: 'disabled', label: 'Off' },
     { id: 'pinned', label: 'Pinned' },
     { id: 'local', label: 'Local' },
-    { id: 'stray', label: 'Stray?' },
+    { id: 'stray', label: 'Stray' },
   ];
 </script>
 
-<div class="relative flex h-full flex-col overflow-hidden">
-  <!-- Toolbar -->
-  <div
-    class="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-[#12151d] px-5 py-3"
-  >
-    <div class="relative min-w-[220px] flex-1 max-w-sm">
-      <Search class="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+<div class="relative flex h-full flex-col overflow-hidden bg-[#221f24]">
+  <!-- Single-Row Compact Toolbar -->
+  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+    <div class="relative min-w-[180px] flex-1 max-w-xs">
+      <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
       <input
         type="search"
         bind:value={search}
-        placeholder="Search mods by name, author, summary..."
-        class="w-full rounded-lg border border-zinc-800 bg-[#0c0e13] py-1.5 pl-8.5 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/70 focus:outline-none"
+        placeholder="Filter mods..."
+        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
       />
     </div>
 
-    <div class="flex flex-wrap items-center gap-1">
+    <!-- Segmented Filter Strip -->
+    <div class="inline-flex items-center rounded-md border border-[#443e4a] bg-[#1b181d] p-0.5">
       {#each filterButtons as fb}
+        {@const c = counts[fb.id]}
         <button
           onclick={() => (filter = fb.id)}
-          class="rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer {filter === fb.id
-            ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40'
-            : 'bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'}"
+          class="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition cursor-pointer {filter === fb.id
+            ? 'bg-[#3d3743] text-amber-300'
+            : 'text-zinc-400 hover:text-zinc-200'}"
         >
           {fb.label}
+          {#if fb.id !== 'all' && c > 0}
+            <span class="font-mono text-[10px] opacity-70 tabular-nums">{c}</span>
+          {/if}
         </button>
       {/each}
     </div>
 
+    <!-- Right Controls: Quick Install + Density -->
     <div class="ml-auto flex items-center gap-1.5">
-      <input
-        type="text"
-        bind:value={quickInstall}
-        onkeydown={(e) => e.key === 'Enter' && handleQuickInstall()}
-        placeholder="Install mod or mod@1.2.3"
-        class="w-44 rounded-lg border border-zinc-800 bg-[#0c0e13] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/70 focus:outline-none"
-      />
+      <div class="flex items-center">
+        <input
+          type="text"
+          bind:value={quickInstall}
+          onkeydown={(e) => e.key === 'Enter' && handleQuickInstall()}
+          placeholder="mod or mod@1.2.3"
+          class="h-7 w-36 rounded-l-md border border-r-0 border-[#443e4a] bg-[#1b181d] px-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+        />
+        <button
+          onclick={handleQuickInstall}
+          class="inline-flex h-7 items-center gap-1 rounded-r-md bg-amber-500 px-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 transition cursor-pointer"
+          title="Install mod(s) from Mod Portal"
+        >
+          <Plus class="h-3 w-3" />
+          Add
+        </button>
+      </div>
+
       <button
-        onclick={handleQuickInstall}
-        class="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 transition cursor-pointer"
+        onclick={() => (compactOverride = !compact)}
+        class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#443e4a] bg-[#302b35] text-zinc-400 hover:bg-[#3a3440] hover:text-zinc-100 transition cursor-pointer"
+        title={`Row density: ${compact ? 'Compact' : 'Cozy'} (click to toggle)`}
       >
-        <Plus class="h-3.5 w-3.5" />
-        Install
+        {#if compact}
+          <Rows4 class="h-3.5 w-3.5" />
+        {:else}
+          <Rows3 class="h-3.5 w-3.5" />
+        {/if}
       </button>
     </div>
   </div>
 
-  <!-- Sub-header: Select All + Count -->
+  <!-- Table Column Header -->
   <div
-    class="flex items-center justify-between border-b border-zinc-800/60 bg-[#13161e] px-5 py-1.5 text-[11px] text-zinc-400"
+    class="flex h-7 shrink-0 items-center gap-2.5 border-b border-[#3d3842] bg-[#262329] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
   >
     <button
       onclick={toggleSelectAll}
-      class="inline-flex items-center gap-1.5 hover:text-zinc-200 cursor-pointer"
+      class="shrink-0 text-zinc-500 hover:text-amber-400 cursor-pointer"
+      title={`Select all visible (${filtered.length})`}
     >
       {#if allFilteredSelected}
         <CheckSquare class="h-3.5 w-3.5 text-amber-400" />
       {:else}
-        <Square class="h-3.5 w-3.5 text-zinc-500" />
+        <Square class="h-3.5 w-3.5" />
       {/if}
-      Select visible ({filtered.length})
     </button>
-    <div class="flex items-center gap-3">
-      <button
-        onclick={() => (compactOverride = !compact)}
-        class="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
-        title="Toggle Compact / Comfortable row density (configure default via web.compact)"
-      >
-        Density: {compact ? 'Compact' : 'Cozy'}
-      </button>
-      <span class="hidden sm:inline">Click any mod to inspect description, deps &amp; rollbacks</span>
+    <div class="min-w-0 flex-1">
+      Mod <span class="font-mono font-normal text-zinc-600 tabular-nums">({filtered.length})</span>
     </div>
+    <div class="hidden w-16 text-right sm:block">Role</div>
+    <div class="hidden w-16 text-right md:block">Deps</div>
+    <div class="hidden w-16 text-right sm:block">Version</div>
+    <div class="w-9 text-right">On</div>
   </div>
 
-  <!-- Virtualized Mod Rows Viewport (instant even for 1000+ mods!) -->
+  <!-- Virtualized Flat Table Viewport -->
   <div
     bind:this={scrollEl}
     bind:clientHeight={viewportHeight}
     onscroll={onScroll}
-    class="flex-1 overflow-y-auto px-4 py-2.5"
+    class="flex-1 overflow-y-auto"
   >
     {#if filtered.length === 0}
-      <div class="py-16 text-center text-sm text-zinc-500">
-        No mods match your current filter.
+      <div class="py-12 text-center text-xs text-zinc-500">
+        No mods match the current filter.
       </div>
     {:else}
-      <div class="relative w-full pb-20" style={`height: ${totalHeight + 80}px;`}>
-        <div class="space-y-1.5" style={`transform: translateY(${offsetY}px);`}>
+      <div class="relative w-full" style={`height: ${totalHeight + 64}px;`}>
+        <div style={`transform: translateY(${offsetY}px);`}>
           {#each visibleMods as mod (mod.name)}
             {@const activeInspector = store.inspector?.modName === mod.name}
             {@const isChecked = !!selected[mod.name]}
@@ -281,31 +317,29 @@
               tabindex="0"
               onclick={() => store.inspectInstalled(mod)}
               onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && store.inspectInstalled(mod)}
-              style={`height: ${CARD_HEIGHT}px;`}
-              class="group flex items-center gap-3 rounded-xl border px-3 transition cursor-pointer {activeInspector
-                ? 'border-amber-500/50 bg-[#1c212e]'
-                : 'border-zinc-800/70 bg-[#161a23] hover:border-zinc-700 hover:bg-[#1a1f2a]'} {!mod.enabled
-                ? 'opacity-55'
-                : ''}"
+              style={`height: ${ROW_HEIGHT}px;`}
+              class="group flex items-center gap-2.5 border-b border-[#302b34] px-3 transition-colors cursor-pointer {activeInspector
+                ? 'bg-[#37323c] shadow-[inset_2px_0_0_0_#86d156]'
+                : 'hover:bg-[#2c2830]'} {!mod.enabled ? 'opacity-50' : ''}"
             >
-              <!-- Multi-select Checkbox -->
+              <!-- Checkbox -->
               {#if mod.source !== 'builtin'}
                 <button
                   onclick={(e) => toggleSelect(mod.name, e)}
-                  class="shrink-0 text-zinc-500 hover:text-amber-400 cursor-pointer"
+                  class="shrink-0 text-zinc-600 hover:text-amber-400 cursor-pointer"
                   title="Select for bulk action"
                 >
                   {#if isChecked}
-                    <CheckSquare class="h-4 w-4 text-amber-400" />
+                    <CheckSquare class="h-3.5 w-3.5 text-amber-400" />
                   {:else}
-                    <Square class="h-4 w-4" />
+                    <Square class="h-3.5 w-3.5" />
                   {/if}
                 </button>
               {:else}
-                <span class="w-4 shrink-0"></span>
+                <span class="w-3.5 shrink-0"></span>
               {/if}
 
-              <!-- Cached Thumbnail -->
+              <!-- Thumbnail -->
               {#if showThumbs}
                 {#if iconSrc && !brokenIcons[mod.name]}
                   <img
@@ -313,86 +347,92 @@
                     alt=""
                     loading="lazy"
                     onerror={() => (brokenIcons = { ...brokenIcons, [mod.name]: true })}
-                    class="{compact ? 'h-7 w-7 rounded-md' : 'h-10 w-10 rounded-lg'} shrink-0 border border-zinc-800 bg-zinc-900 object-cover"
+                    class="{compact ? 'h-5 w-5 rounded' : 'h-8 w-8 rounded'} shrink-0 border border-[#3d3842] bg-[#1b181d] object-cover"
                   />
                 {:else}
                   <div
-                    class="flex {compact ? 'h-7 w-7 rounded-md text-[10px]' : 'h-10 w-10 rounded-lg text-xs'} shrink-0 items-center justify-center border border-zinc-800 bg-zinc-900 font-bold text-zinc-400"
+                    class="flex {compact ? 'h-5 w-5 text-[9px]' : 'h-8 w-8 text-[11px]'} shrink-0 items-center justify-center rounded border border-[#3d3842] bg-[#302b35] font-mono font-semibold text-zinc-500"
                   >
                     {mod.source === 'builtin' ? '⚙' : (mod.title || mod.name)[0]?.toUpperCase()}
                   </div>
                 {/if}
               {/if}
 
-              <!-- Title + 1-line Cached Summary -->
+              <!-- Name + Summary -->
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <span class="truncate {compact ? 'text-xs' : 'text-sm'} font-semibold text-zinc-100">
+                <div class="flex items-center gap-1.5">
+                  <span class="truncate text-xs font-medium text-zinc-100">
                     {mod.title || mod.name}
                   </span>
-                  {#if compact}
-                    <span class="hidden truncate font-mono text-[10px] text-zinc-500 md:inline">{mod.name}</span>
+                  {#if compact && mod.title && mod.title !== mod.name}
+                    <span class="hidden truncate font-mono text-[10px] text-zinc-600 lg:inline">
+                      {mod.name}
+                    </span>
                   {/if}
                   {#if mod.pinned}
                     <span
-                      class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-amber-300"
+                      class="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-300"
                     >
                       <Pin class="h-2.5 w-2.5" />
                       PIN
                     </span>
                   {/if}
                   {#if mod.missing_file}
-                    <span class="rounded bg-red-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-red-300">
+                    <span class="shrink-0 rounded bg-red-500/20 px-1 text-[9px] font-semibold text-red-300">
                       MISSING
                     </span>
                   {/if}
                 </div>
                 {#if !compact}
-                  <div class="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
-                    <span class="shrink-0 font-mono text-[11px] text-zinc-500">{mod.name}</span>
+                  <div class="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                    <span class="shrink-0 font-mono text-[10px] text-zinc-500">{mod.name}</span>
                     {#if mod.summary}
-                      <span class="text-zinc-600">•</span>
+                      <span class="text-zinc-700">·</span>
                       <span class="truncate text-zinc-400">{mod.summary}</span>
                     {:else if mod.author}
-                      <span class="text-zinc-600">•</span>
+                      <span class="text-zinc-700">·</span>
                       <span class="truncate text-zinc-500">by {mod.author}</span>
                     {/if}
                   </div>
                 {/if}
               </div>
 
-              <!-- Metadata Pills -->
-              <div class="hidden shrink-0 items-center gap-2 sm:flex">
-                <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {roleBadgeClass(mod)}">
-                  {roleLabel(mod)}
-                </span>
-                <span
-                  class="w-14 text-right font-mono text-[11px] text-zinc-500"
-                  title={`Required by ${mod.required_by_count} / Depends on ${mod.deps_count}`}
-                >
-                  ←{mod.required_by_count} →{mod.deps_count}
-                </span>
-                <span class="w-16 text-right font-mono text-xs text-zinc-300">
-                  {mod.version || '—'}
-                </span>
-              </div>
+              <!-- Role -->
+              <span class="hidden w-16 shrink-0 text-right font-mono text-[10px] sm:block {roleBadgeClass(mod)}">
+                {roleLabel(mod)}
+              </span>
 
-              <!-- Modrinth-style Toggle Switch -->
-              <button
-                role="switch"
-                aria-checked={mod.enabled}
-                aria-label={`Toggle ${mod.name}`}
-                onclick={(e) => toggleOne(mod, e)}
-                class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition cursor-pointer {mod.enabled
-                  ? 'bg-emerald-500'
-                  : 'bg-zinc-700'}"
+              <!-- Deps -->
+              <span
+                class="hidden w-16 shrink-0 text-right font-mono text-[10px] text-zinc-500 tabular-nums md:block"
+                title={`Required by ${mod.required_by_count} / Depends on ${mod.deps_count}`}
               >
-                <span
-                  class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition {mod.enabled
-                    ? 'translate-x-4.5'
-                    : 'translate-x-1'}"
-                ></span>
-              </button>
+                ←{mod.required_by_count} →{mod.deps_count}
+              </span>
+
+              <!-- Version -->
+              <span class="hidden w-16 shrink-0 text-right font-mono text-[11px] text-zinc-400 tabular-nums sm:block">
+                {mod.version || '—'}
+              </span>
+
+              <!-- Toggle Switch -->
+              <div class="flex w-9 shrink-0 justify-end">
+                <button
+                  role="switch"
+                  aria-checked={mod.enabled}
+                  aria-label={`Toggle ${mod.name}`}
+                  onclick={(e) => toggleOne(mod, e)}
+                  class="relative inline-flex h-4 w-7.5 shrink-0 items-center rounded-full transition cursor-pointer {mod.enabled
+                    ? 'bg-emerald-500'
+                    : 'bg-zinc-700'}"
+                >
+                  <span
+                    class="inline-block h-3 w-3 transform rounded-full bg-white transition {mod.enabled
+                      ? 'translate-x-4'
+                      : 'translate-x-0.5'}"
+                  ></span>
+                </button>
+              </div>
             </div>
           {/each}
         </div>
@@ -400,50 +440,50 @@
     {/if}
   </div>
 
-  <!-- Floating Bulk Action Bar -->
+  <!-- Compact Floating Bulk Action Bar -->
   {#if selectedCount > 0}
     <div
-      class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-amber-500/40 bg-[#1a1f2b]/95 px-4 py-2.5 text-xs shadow-2xl backdrop-blur"
+      class="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-amber-500/40 bg-[#2e2a32]/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur"
     >
-      <span class="font-semibold text-amber-300">{selectedCount} selected</span>
-      <span class="h-4 w-px bg-zinc-700"></span>
+      <span class="font-mono text-[11px] font-semibold text-amber-300 tabular-nums">{selectedCount} selected</span>
+      <span class="h-3.5 w-px bg-[#4d4654]"></span>
       <button
         onclick={() => runBulk('enable')}
-        class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+        class="inline-flex h-6 items-center gap-1 rounded bg-emerald-500/15 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
       >
-        <Power class="h-3.5 w-3.5" />
+        <Power class="h-3 w-3" />
         Enable
       </button>
       <button
         onclick={() => runBulk('disable')}
-        class="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 font-medium text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+        class="inline-flex h-6 items-center gap-1 rounded bg-[#3a3440] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#46404d] cursor-pointer"
       >
-        <PowerOff class="h-3.5 w-3.5" />
+        <PowerOff class="h-3 w-3" />
         Disable
       </button>
       <button
         onclick={() => runBulk('pin')}
-        class="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+        class="inline-flex h-6 items-center gap-1 rounded bg-amber-500/15 px-2 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25 cursor-pointer"
       >
-        <Pin class="h-3.5 w-3.5" />
+        <Pin class="h-3 w-3" />
         Pin
       </button>
       <button
         onclick={() => runBulk('unpin')}
-        class="rounded-lg bg-zinc-800 px-2.5 py-1 font-medium text-zinc-300 hover:bg-zinc-700 cursor-pointer"
+        class="h-6 rounded bg-[#3a3440] px-2 text-[11px] font-medium text-zinc-300 hover:bg-[#46404d] cursor-pointer"
       >
         Unpin
       </button>
       <button
         onclick={() => runBulk('remove')}
-        class="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 font-medium text-red-300 hover:bg-red-500/25 cursor-pointer"
+        class="inline-flex h-6 items-center gap-1 rounded bg-red-500/15 px-2 text-[11px] font-medium text-red-300 hover:bg-red-500/25 cursor-pointer"
       >
-        <Trash2 class="h-3.5 w-3.5" />
+        <Trash2 class="h-3 w-3" />
         Remove
       </button>
       <button
         onclick={() => (selected = {})}
-        class="ml-1 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+        class="ml-0.5 rounded p-1 text-zinc-400 hover:bg-[#3a3440] hover:text-zinc-100 cursor-pointer"
         title="Clear selection"
       >
         <X class="h-3.5 w-3.5" />

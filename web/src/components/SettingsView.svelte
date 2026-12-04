@@ -3,8 +3,8 @@
   import { api } from '../lib/api';
   import { store } from '../lib/store.svelte';
 
-  const ROW_HEIGHT = 48;
-  const OVERSCAN = 10;
+  const ROW_HEIGHT = 34;
+  const OVERSCAN = 12;
 
   let search = $state('');
   let scope = $state('');
@@ -77,22 +77,22 @@
   }
 </script>
 
-<div class="flex h-full flex-col overflow-hidden">
-  <!-- Toolbar -->
-  <div class="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-[#12151d] px-5 py-3">
-    <div class="relative min-w-[220px] flex-1 max-w-sm">
-      <Search class="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+<div class="flex h-full flex-col overflow-hidden bg-[#221f24]">
+  <!-- Compact Toolbar -->
+  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+    <div class="relative min-w-[200px] flex-1 max-w-xs">
+      <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
       <input
         type="search"
         bind:value={search}
-        placeholder="Search mod-settings.dat keys..."
-        class="w-full rounded-lg border border-zinc-800 bg-[#0c0e13] py-1.5 pl-8.5 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/70 focus:outline-none"
+        placeholder="Filter mod-settings.dat keys..."
+        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
       />
     </div>
 
     <select
       bind:value={scope}
-      class="rounded-lg border border-zinc-800 bg-[#0c0e13] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
+      class="h-7 rounded-md border border-[#443e4a] bg-[#1b181d] px-2 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
     >
       <option value="">All Scopes</option>
       <option value="startup">startup</option>
@@ -100,23 +100,23 @@
       <option value="runtime-per-user">runtime-per-user</option>
     </select>
 
-    <span class="rounded-full bg-zinc-800 px-2.5 py-1 font-mono text-[11px] text-zinc-400">
-      {filtered.length.toLocaleString()} / {allSettings.length.toLocaleString()} keys
-      {#if store.pack?.settings_version} • v{store.pack.settings_version}{/if}
+    <span class="font-mono text-[11px] text-zinc-500 tabular-nums">
+      {filtered.length.toLocaleString()}/{allSettings.length.toLocaleString()}
+      {#if store.pack?.settings_version} · v{store.pack.settings_version}{/if}
     </span>
 
     <button
       onclick={() => (store.modal = { type: 'add-setting' })}
-      class="ml-auto inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+      class="ml-auto inline-flex h-7 items-center gap-1 rounded-md bg-amber-500 px-2.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
     >
-      <Plus class="h-3.5 w-3.5" />
+      <Plus class="h-3 w-3" />
       Add Override
     </button>
   </div>
 
   <!-- Column Header -->
   <div
-    class="grid shrink-0 grid-cols-[140px_1fr_80px_250px_110px] items-center gap-3 border-b border-zinc-800 bg-[#11141c] px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400"
+    class="grid h-7 shrink-0 grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[#3d3842] bg-[#262329] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
   >
     <div>Scope</div>
     <div>Setting Name</div>
@@ -125,7 +125,7 @@
     <div class="text-right">Actions</div>
   </div>
 
-  <!-- Virtualized Settings Rows (renders only ~25 visible rows out of 3,000+ for <5ms open!) -->
+  <!-- Dense Virtualized Settings Rows -->
   <div
     bind:this={scrollEl}
     bind:clientHeight={viewportHeight}
@@ -133,9 +133,7 @@
     class="flex-1 overflow-y-auto"
   >
     {#if filtered.length === 0}
-      <div class="py-16 text-center text-sm text-zinc-500">
-        No mod settings found.
-      </div>
+      <div class="py-12 text-center text-xs text-zinc-500">No mod settings found.</div>
     {:else}
       <div class="relative w-full" style={`height: ${totalHeight}px;`}>
         <div style={`transform: translateY(${offsetY}px);`}>
@@ -144,15 +142,11 @@
             {@const curVal = drafts[k] ?? s.value}
             <div
               style={`height: ${ROW_HEIGHT}px;`}
-              class="grid grid-cols-[140px_1fr_80px_250px_110px] items-center gap-3 border-b border-zinc-800/50 px-5 text-xs hover:bg-zinc-800/25"
+              class="grid grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[#302b34] px-3 text-xs hover:bg-[#2c2830]"
             >
-              <div>
-                <span class="rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
-                  {s.scope}
-                </span>
-              </div>
-              <div class="truncate font-mono text-zinc-100" title={s.name}>{s.name}</div>
-              <div class="font-mono text-zinc-400">{s.type}</div>
+              <div class="truncate font-mono text-[10px] text-zinc-400">{s.scope}</div>
+              <div class="truncate font-mono text-[11px] text-zinc-100" title={s.name}>{s.name}</div>
+              <div class="font-mono text-[10px] text-zinc-500">{s.type}</div>
               <div>
                 {#if s.type === 'bool'}
                   <button
@@ -162,24 +156,25 @@
                     class="inline-flex items-center gap-2 cursor-pointer"
                   >
                     <span
-                      class="relative inline-flex h-5 w-9 items-center rounded-full transition {s.value === 'true'
+                      class="relative inline-flex h-4 w-7.5 items-center rounded-full transition {s.value === 'true'
                         ? 'bg-emerald-500'
                         : 'bg-zinc-700'}"
                     >
                       <span
-                        class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition {s.value === 'true'
-                          ? 'translate-x-4.5'
-                          : 'translate-x-1'}"
+                        class="inline-block h-3 w-3 transform rounded-full bg-white transition {s.value === 'true'
+                          ? 'translate-x-4'
+                          : 'translate-x-0.5'}"
                       ></span>
                     </span>
-                    <span class="font-mono text-zinc-300">{s.value}</span>
+                    <span class="font-mono text-[11px] text-zinc-400">{s.value}</span>
                   </button>
                 {:else}
                   <input
                     type="text"
                     value={curVal}
                     oninput={(e) => (drafts = { ...drafts, [k]: (e.currentTarget as HTMLInputElement).value })}
-                    class="w-full rounded-lg border border-zinc-800 bg-[#0c0e13] px-2.5 py-1 font-mono text-xs text-zinc-100 focus:border-amber-500/70 focus:outline-none"
+                    onkeydown={(e) => e.key === 'Enter' && saveSetting(s.scope, s.name, curVal, s.type)}
+                    class="h-6 w-full rounded border border-[#443e4a] bg-[#1b181d] px-2 font-mono text-[11px] text-zinc-100 focus:border-amber-500/70 focus:outline-none"
                   />
                 {/if}
               </div>
@@ -187,17 +182,18 @@
                 {#if s.type !== 'bool'}
                   <button
                     onclick={() => saveSetting(s.scope, s.name, curVal, s.type)}
-                    class="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                    class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-1.5 text-[10px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                    title="Save value"
                   >
                     <Save class="h-3 w-3" />
-                    Save
                   </button>
                 {/if}
                 <button
                   onclick={() => delSetting(s.scope, s.name)}
-                  class="rounded-lg border border-red-500/30 bg-red-500/10 p-1 text-red-400 hover:bg-red-500/20 cursor-pointer"
+                  class="inline-flex h-6 w-6 items-center justify-center rounded border border-red-500/25 bg-red-500/10 text-red-400 hover:bg-red-500/20 cursor-pointer"
+                  title="Delete override"
                 >
-                  <Trash2 class="h-3.5 w-3.5" />
+                  <Trash2 class="h-3 w-3" />
                 </button>
               </div>
             </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Search, RotateCcw, Trash2 } from '@lucide/svelte';
+  import { Search, RotateCcw, Trash2, X } from '@lucide/svelte';
   import { api } from '../lib/api';
   import { store } from '../lib/store.svelte';
   import type { DepGraphEdge, DepGraphNode } from '../lib/types';
@@ -222,7 +222,7 @@
   $effect(() => {
     void roleFilter;
     void selectedId;
-    draw();
+    requestAnimationFrame(draw);
   });
 
   function onSearchInput() {
@@ -315,180 +315,184 @@
 
 <svelte:window onmousemove={onWindowMouseMove} onmouseup={onWindowMouseUp} onresize={draw} />
 
-<div class="grid h-full grid-cols-[1fr_320px] overflow-hidden">
-  <div class="relative h-full bg-[#0b0d12]">
-    <canvas
-      bind:this={canvasEl}
-      onmousedown={onMouseDown}
-      onwheel={onWheel}
-      onclick={onCanvasClick}
-      class="block h-full w-full cursor-grab active:cursor-grabbing"
-    ></canvas>
-
-    <!-- Floating Controls -->
-    <div class="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center gap-2">
-      <div class="pointer-events-auto relative w-48">
-        <Search class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
-        <input
-          type="search"
-          bind:value={search}
-          oninput={onSearchInput}
-          placeholder="Jump to mod..."
-          class="w-full rounded-lg border border-zinc-800 bg-[#12151d]/95 py-1.5 pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/70 focus:outline-none"
-        />
-      </div>
-
-      <div class="pointer-events-auto flex flex-wrap gap-1">
-        {#each ['all', 'root', 'standalone', 'stray', 'shared'] as rf}
-          <button
-            onclick={() => (roleFilter = rf as typeof roleFilter)}
-            class="rounded-full px-2.5 py-1 text-xs font-medium backdrop-blur transition cursor-pointer {roleFilter === rf
-              ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/50'
-              : 'bg-[#12151d]/90 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200'}"
-          >
-            {rf === 'all' ? 'All' : rf === 'root' ? 'Roots' : rf === 'standalone' ? 'Standalone' : rf === 'stray' ? 'Stray?' : 'Shared Libs'}
-          </button>
-        {/each}
-      </div>
-
-      <button
-        onclick={resetView}
-        class="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#12151d]/95 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-      >
-        <RotateCcw class="h-3.5 w-3.5" />
-        Reset
-      </button>
-
-      {#if strayCount > 0}
-        <button
-          onclick={pruneOrphans}
-          class="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
-        >
-          <Trash2 class="h-3.5 w-3.5" />
-          Disable {strayCount} Stray Lib(s)
-        </button>
-      {/if}
+<div class="flex h-full flex-col overflow-hidden bg-[#1b181d]">
+  <!-- Docked Single-Row Graph Toolbar -->
+  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+    <div class="relative w-44">
+      <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
+      <input
+        type="search"
+        bind:value={search}
+        oninput={onSearchInput}
+        placeholder="Jump to mod..."
+        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+      />
     </div>
 
-    {#if loading}
-      <div class="absolute inset-0 flex items-center justify-center bg-black/30 text-xs text-zinc-300">
-        Building dependency graph...
-      </div>
+    <div class="inline-flex items-center rounded-md border border-[#443e4a] bg-[#1b181d] p-0.5">
+      {#each ['all', 'root', 'standalone', 'stray', 'shared'] as rf}
+        <button
+          onclick={() => (roleFilter = rf as typeof roleFilter)}
+          class="h-6 rounded px-2 text-[11px] font-medium transition cursor-pointer {roleFilter === rf
+            ? 'bg-[#3d3743] text-amber-300'
+            : 'text-zinc-400 hover:text-zinc-200'}"
+        >
+          {rf === 'all' ? 'All' : rf === 'root' ? 'Roots' : rf === 'standalone' ? 'Standalone' : rf === 'stray' ? 'Stray' : 'Shared'}
+        </button>
+      {/each}
+    </div>
+
+    <button
+      onclick={resetView}
+      class="inline-flex h-7 items-center gap-1 rounded-md border border-[#47414e] bg-[#312c36] px-2 text-xs text-zinc-300 hover:bg-[#3d3743] cursor-pointer"
+    >
+      <RotateCcw class="h-3 w-3" />
+      Reset
+    </button>
+
+    {#if strayCount > 0}
+      <button
+        onclick={pruneOrphans}
+        class="inline-flex h-7 items-center gap-1 rounded-md border border-red-500/35 bg-red-500/15 px-2 text-xs font-medium text-red-300 hover:bg-red-500/25 cursor-pointer"
+      >
+        <Trash2 class="h-3 w-3" />
+        Disable {strayCount} Stray
+      </button>
     {/if}
 
-    <!-- Legend -->
-    <div
-      class="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 bg-[#12151d]/90 px-3 py-1.5 text-[11px] text-zinc-400 backdrop-blur"
-    >
-      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-[#f08c2b]"></span>Root</span>
-      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-[#38bdf8]"></span>Shared Lib</span>
-      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-[#34d399]"></span>Standalone</span>
-      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-[#f87171]"></span>Stray Lib?</span>
-      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-[#94a3b8]"></span>Dependency</span>
-      <span class="text-zinc-500">Scroll: Zoom • Drag: Pan • Click: Inspect</span>
+    <!-- Inline Compact Legend -->
+    <div class="ml-auto hidden items-center gap-2.5 text-[10px] text-zinc-500 xl:flex">
+      <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-[#f08c2b]"></span>Root</span>
+      <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-[#38bdf8]"></span>Shared</span>
+      <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-[#34d399]"></span>Standalone</span>
+      <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-[#f87171]"></span>Stray</span>
+      <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-[#94a3b8]"></span>Dep</span>
     </div>
   </div>
 
-  <!-- Graph Side Inspector -->
-  <aside class="flex h-full flex-col overflow-y-auto border-l border-zinc-800/80 bg-[#14171f] p-4">
-    {#if !selectedNode}
-      <div class="my-auto text-center text-xs text-zinc-500">
-        Click any node in the dependency graph to inspect its parents, dependencies, and actions.
-      </div>
-    {:else}
-      <div class="space-y-4 text-xs">
-        <div>
-          <h3 class="text-sm font-bold text-zinc-100">{selectedNode.title}</h3>
-          <div class="font-mono text-[11px] text-zinc-400">
-            {selectedNode.id} v{selectedNode.version}
+  <!-- Edge-to-Edge Canvas + On-Demand Side Inspector -->
+  <div class="flex min-h-0 flex-1 overflow-hidden">
+    <div class="relative min-w-0 flex-1">
+      <canvas
+        bind:this={canvasEl}
+        onmousedown={onMouseDown}
+        onwheel={onWheel}
+        onclick={onCanvasClick}
+        class="block h-full w-full cursor-grab active:cursor-grabbing"
+      ></canvas>
+
+      {#if loading}
+        <div class="absolute inset-0 flex items-center justify-center bg-black/30 text-xs text-zinc-300">
+          Building dependency graph...
+        </div>
+      {/if}
+    </div>
+
+    {#if selectedNode}
+      <aside class="flex h-full w-[290px] shrink-0 flex-col overflow-y-auto border-l border-[#3d3842] bg-[#2b272e] p-3">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h3 class="truncate text-xs font-semibold text-zinc-100">{selectedNode.title}</h3>
+            <div class="truncate font-mono text-[10px] text-zinc-500">
+              {selectedNode.id} v{selectedNode.version}
+            </div>
           </div>
-          <div class="mt-2 flex flex-wrap gap-1.5">
-            <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-              {selectedNode.role}
-            </span>
-            {#if selectedNode.pinned}
-              <span class="rounded-full bg-yellow-500/15 px-2 py-0.5 text-[10px] font-semibold text-yellow-300">
-                PINNED
-              </span>
-            {/if}
-          </div>
+          <button
+            onclick={() => (selectedId = null)}
+            class="rounded p-0.5 text-zinc-500 hover:bg-[#3a3440] hover:text-zinc-100 cursor-pointer"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        <div class="flex flex-wrap gap-1.5">
+        <div class="mt-2 flex flex-wrap gap-1">
+          <span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-300">
+            {selectedNode.role}
+          </span>
+          {#if selectedNode.pinned}
+            <span class="rounded bg-yellow-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-yellow-300">
+              PINNED
+            </span>
+          {/if}
+        </div>
+
+        <div class="mt-2.5 flex flex-wrap gap-1 border-b border-[#3d3842] pb-2.5">
           <button
             onclick={() => disableNode(selectedNode.id, false)}
-            class="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 font-medium text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+            class="h-6 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
           >
             Disable
           </button>
           {#if (selectedNode.reqBy?.length ?? 0) > 0}
             <button
               onclick={() => disableNode(selectedNode.id, true)}
-              class="rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1 font-medium text-red-300 hover:bg-red-500/25 cursor-pointer"
+              class="h-6 rounded border border-red-500/35 bg-red-500/15 px-2 text-[11px] font-medium text-red-300 hover:bg-red-500/25 cursor-pointer"
             >
               Cascade Disable
             </button>
           {/if}
         </div>
 
-        <div>
-          <div class="mb-1.5 font-semibold text-sky-300">
-            Required By ({selectedNode.reqBy?.length ?? 0})
-          </div>
-          <div class="flex flex-wrap gap-1">
-            {#if selectedNode.reqBy?.length}
-              {#each selectedNode.reqBy as dep}
-                <button
-                  onclick={() => focusNode(dep)}
-                  class="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
-                >
-                  {dep}
-                </button>
-              {/each}
-            {:else}
-              <span class="text-zinc-500">None</span>
-            {/if}
-          </div>
-        </div>
-
-        <div>
-          <div class="mb-1.5 font-semibold text-amber-300">
-            Depends On ({selectedNode.deps?.length ?? 0})
-          </div>
-          <div class="flex flex-wrap gap-1">
-            {#if selectedNode.deps?.length}
-              {#each selectedNode.deps as dep}
-                <button
-                  onclick={() => focusNode(dep)}
-                  class="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
-                >
-                  {dep}
-                </button>
-              {/each}
-            {:else}
-              <span class="text-zinc-500">None</span>
-            {/if}
-          </div>
-        </div>
-
-        {#if selectedNode.optDeps?.length}
+        <div class="mt-2.5 space-y-3 text-xs">
           <div>
-            <div class="mb-1.5 font-semibold text-zinc-400">
-              Optional Deps ({selectedNode.optDeps.length})
+            <div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+              Required By ({selectedNode.reqBy?.length ?? 0})
             </div>
             <div class="flex flex-wrap gap-1">
-              {#each selectedNode.optDeps as dep}
-                <button
-                  onclick={() => focusNode(dep)}
-                  class="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:border-amber-500/50 cursor-pointer"
-                >
-                  ? {dep}
-                </button>
-              {/each}
+              {#if selectedNode.reqBy?.length}
+                {#each selectedNode.reqBy as dep}
+                  <button
+                    onclick={() => focusNode(dep)}
+                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                  >
+                    {dep}
+                  </button>
+                {/each}
+              {:else}
+                <span class="text-[11px] text-zinc-500">None</span>
+              {/if}
             </div>
           </div>
-        {/if}
-      </div>
+
+          <div>
+            <div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+              Depends On ({selectedNode.deps?.length ?? 0})
+            </div>
+            <div class="flex flex-wrap gap-1">
+              {#if selectedNode.deps?.length}
+                {#each selectedNode.deps as dep}
+                  <button
+                    onclick={() => focusNode(dep)}
+                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                  >
+                    {dep}
+                  </button>
+                {/each}
+              {:else}
+                <span class="text-[11px] text-zinc-500">None</span>
+              {/if}
+            </div>
+          </div>
+
+          {#if selectedNode.optDeps?.length}
+            <div>
+              <div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Optional ({selectedNode.optDeps.length})
+              </div>
+              <div class="flex flex-wrap gap-1">
+                {#each selectedNode.optDeps as dep}
+                  <button
+                    onclick={() => focusNode(dep)}
+                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 hover:border-amber-500/50 cursor-pointer"
+                  >
+                    ? {dep}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+        </div>
+      </aside>
     {/if}
-  </aside>
+  </div>
 </div>
