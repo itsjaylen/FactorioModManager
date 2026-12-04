@@ -114,6 +114,53 @@ func (s *Server) handleInstallMods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
 }
 
+func (s *Server) handleBulkMods(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Action string   `json:"action"` // "enable", "disable", "pin", "unpin", "remove"
+		Mods   []string `json:"mods"`
+	}
+	if err := decodeJSON(r, &body); err != nil || len(body.Mods) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "provide action and at least one mod name")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(body.Action)) {
+	case "enable":
+		changed, err := s.mgr.SetModsEnabled(id, body.Mods, true)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"action": "enable", "changed": changed})
+	case "disable":
+		changed, err := s.mgr.SetModsEnabled(id, body.Mods, false)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"action": "disable", "changed": changed})
+	case "pin", "unpin":
+		want := strings.ToLower(strings.TrimSpace(body.Action)) == "pin"
+		changed := make([]string, 0, len(body.Mods))
+		for _, m := range body.Mods {
+			if _, err := s.mgr.SetModPinned(id, m, want); err == nil {
+				changed = append(changed, m)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"action": body.Action, "changed": changed})
+	case "remove":
+		removed := make([]string, 0, len(body.Mods))
+		for _, m := range body.Mods {
+			if err := s.mgr.RemoveMod(id, m); err == nil {
+				removed = append(removed, m)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"action": "remove", "changed": removed})
+	default:
+		writeJSONError(w, http.StatusBadRequest, "action must be enable, disable, pin, unpin, or remove")
+	}
+}
+
 func (s *Server) handlePruneOrphans(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {

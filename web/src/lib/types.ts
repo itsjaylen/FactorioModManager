@@ -1,0 +1,363 @@
+export type NavSection = 'packs' | 'portal' | 'pool' | 'config';
+export type PackTab = 'mods' | 'deps' | 'snaps' | 'settings' | 'health';
+export type ToastLevel = 'info' | 'success' | 'warn' | 'error';
+
+export interface JobState {
+  busy: boolean;
+  label: string;
+  done: number;
+  total: number;
+  item: string;
+  message: string;
+  level: ToastLevel;
+  seq: number;
+}
+
+export interface PackSummary {
+  ID: string;
+  Name: string;
+  Description: string;
+  FactorioVersion: string;
+  Dir: string;
+  ModsDir: string;
+  TotalMods: number;
+  EnabledMods: number;
+  LocalMods: number;
+  HasSettings: boolean;
+  SettingsSize: number;
+  IsolatedSaves: boolean;
+  IsActive: boolean;
+  UpdatedAt: string;
+}
+
+export interface PoolStats {
+  Dir: string;
+  Count: number;
+  ColdCount: number;
+  RetainedCount: number;
+  OptimizedCount: number;
+  TotalBytes: number;
+  BlobBytes: number;
+  SavedBytes: number;
+}
+
+export interface CacheStats {
+  CatalogCount: number;
+  DetailCount: number;
+  NotFoundCount: number;
+  LastCatalogSync: string;
+  CatalogVersion: string;
+}
+
+export interface ThumbnailCacheStats {
+  dir: string;
+  count: number;
+  bytes: number;
+}
+
+export interface WebSettings {
+  addr: string;
+  open_browser: boolean;
+  cache_thumbnails: boolean;
+  show_thumbnails: boolean;
+  thumbnail_cache_mb: number;
+  nix_managed: boolean;
+}
+
+export interface FullConfigSummary {
+  config_path: string;
+  state_path: string;
+  data_dir: string;
+  factorio_data_dir: string;
+  factorio_binary: string;
+  factorio_version: string;
+  cache_ttl_hours: number;
+  link_mode: string;
+  concurrency: number;
+  auto_backup_on_activate: boolean;
+  auto_sync_settings_back: boolean;
+  default_space_age: boolean;
+  default_isolated_saves: boolean;
+  default_portal_sort: string;
+  auto_resolve_deps: boolean;
+  nix_managed: boolean;
+  retention: {
+    enabled: boolean;
+    days: number;
+    max_versions_per_mod: number;
+    max_snapshots: number;
+    auto_snapshot_on_update: boolean;
+    auto_prune: boolean;
+  };
+  compression: {
+    enabled: boolean;
+    mode: string;
+    level: number;
+    min_size_mb: number;
+    min_savings_percent: number;
+    auto_optimize_on_ingest: boolean;
+    cold_dedup: boolean;
+    auto_cold_dedup: boolean;
+  };
+}
+
+export interface OverviewResponse {
+  active_pack: string;
+  factorio_version: string;
+  factorio_running: boolean;
+  factorio_pid: number;
+  username: string;
+  credentials_src: string;
+  link_mode: string;
+  compression_mode: string;
+  compression_level: number;
+  oxipng_available: boolean;
+  oxipng_path: string;
+  cold_dedup: boolean;
+  web: WebSettings;
+  config: FullConfigSummary;
+  thumbnails: ThumbnailCacheStats;
+  packs: PackSummary[];
+  pool: PoolStats;
+  cache: CacheStats;
+  job: JobState;
+}
+
+export interface PackManifest {
+  id: string;
+  name: string;
+  description?: string;
+  factorio_version: string;
+  isolated_saves?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModView {
+  name: string;
+  title?: string;
+  author?: string;
+  version?: string;
+  factorio_version?: string;
+  enabled: boolean;
+  source: 'builtin' | 'portal' | 'local';
+  file_name?: string;
+  is_dir?: boolean;
+  dependencies?: string[];
+  missing_file?: boolean;
+  pinned?: boolean;
+  role: string;
+  required_by_count: number;
+  deps_count: number;
+  thumbnail?: string;
+  summary?: string;
+  category?: string;
+}
+
+export interface HealthIssue {
+  severity: 'error' | 'warning';
+  kind: string;
+  mod: string;
+  target: string;
+  constraint?: string;
+  message: string;
+}
+
+export interface Snapshot {
+  id: string;
+  pack_id: string;
+  label?: string;
+  created_at: string;
+  factorio_version: string;
+  mod_count: number;
+  enabled_count: number;
+  has_settings: boolean;
+  cow_files: number;
+  regular_files: number;
+}
+
+export interface ModPreset {
+  name: string;
+  description?: string;
+  updated_at: string;
+  enabled: Record<string, boolean>;
+}
+
+export interface SettingEntry {
+  scope: string;
+  name: string;
+  type: string;
+  value: string;
+  raw_value: unknown;
+}
+
+export interface SaveInfo {
+  Name: string;
+  Path: string;
+  Size: number;
+  ModTime: string;
+}
+
+export interface PackDetailResponse {
+  manifest: PackManifest;
+  is_active: boolean;
+  mods: ModView[];
+  warnings?: string[];
+  health: { issues: HealthIssue[] | null };
+  dep_summary: {
+    enabled: number;
+    roots: number;
+    standalone: number;
+    stray: number;
+    shared: number;
+  };
+  stray_libs: string[] | null;
+  snapshots: Snapshot[] | null;
+  presets: ModPreset[] | null;
+  settings: SettingEntry[] | null;
+  settings_version: string;
+  isolated_saves: boolean;
+  saves: SaveInfo[] | null;
+}
+
+export interface PortalRelease {
+  version: string;
+  released_at: string;
+  file_name: string;
+  info_json: {
+    factorio_version: string;
+    dependencies?: string[];
+  };
+}
+
+export interface PortalModSummary {
+  name: string;
+  title: string;
+  owner: string;
+  summary: string;
+  downloads_count: number;
+  category: string;
+  score: number;
+  thumbnail?: string;
+  latest_release?: PortalRelease;
+}
+
+export interface PortalModFull extends PortalModSummary {
+  description?: string;
+  changelog?: string;
+  created_at?: string;
+  updated_at?: string;
+  source_url?: string;
+  homepage?: string;
+  github_path?: string;
+  tags?: string[];
+  license?: { name: string; title: string; url?: string };
+  releases?: PortalRelease[];
+}
+
+export interface PortalModDetailResponse {
+  mod: PortalModFull;
+  cached: boolean;
+  is_full: boolean;
+  cached_at?: string;
+}
+
+export interface WhyResponse {
+  why: {
+    Mod: ModView;
+    DependsOn: Array<{ Target: string; Raw: string; Optional: boolean }> | null;
+    RequiredBy: string[] | null;
+    OptionalBy: string[] | null;
+    Chains: string[][] | null;
+    IsRoot: boolean;
+  };
+  rollback: Array<{
+    ModName: string;
+    Version: string;
+    FileName: string;
+    ReplacedAt: string;
+    RetainUntil: string;
+    FromHistory: boolean;
+  }> | null;
+}
+
+export interface UpdateStatus {
+  ModName: string;
+  Source: string;
+  CurrentVersion: string;
+  LatestVersion: string;
+  HasUpdate: boolean;
+  Pinned: boolean;
+  Status: string;
+  Message: string;
+  Changelog: string;
+}
+
+export interface DiffReport {
+  LeftLabel: string;
+  RightLabel: string;
+  ModDiffs: Array<{
+    Name: string;
+    Kind: string;
+    LeftVersion: string;
+    RightVersion: string;
+    LeftEnabled: boolean;
+    RightEnabled: boolean;
+    LeftPinned: boolean;
+    RightPinned: boolean;
+  }> | null;
+  SettingDiffs: Array<{
+    Scope: string;
+    Name: string;
+    Kind: string;
+    LeftValue: string;
+    RightValue: string;
+    TypeName: string;
+  }> | null;
+}
+
+export interface DiagnoseReport {
+  PackID: string;
+  LogPath: string;
+  FactorioHeader: string;
+  CleanShutdown: boolean;
+  ErrorSummary: string;
+  ErrorLines: string[] | null;
+  ModsToDisable: string[] | null;
+  ImplicatedMods: Array<{
+    Name: string;
+    Version: string;
+    Source: string;
+    Enabled: boolean;
+    InPack: boolean;
+    CanRollback: boolean;
+    RollbackVer: string;
+    RequiredBy: string[] | null;
+    Evidence: string[] | null;
+  }> | null;
+  Suggestions: string[] | null;
+}
+
+export interface DepGraphNode {
+  id: string;
+  title: string;
+  version: string;
+  role: string;
+  pinned: boolean;
+  reqBy: string[] | null;
+  optBy: string[] | null;
+  deps: string[] | null;
+  optDeps: string[] | null;
+}
+
+export interface DepGraphEdge {
+  from: string;
+  to: string;
+  optional?: boolean;
+}
+
+export interface DepGraphResponse {
+  pack: string;
+  nodes: DepGraphNode[];
+  edges: DepGraphEdge[] | null;
+}

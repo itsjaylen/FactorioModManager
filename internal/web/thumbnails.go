@@ -1,6 +1,7 @@
 package web
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 const (
 	defaultPortalAssetBaseURL = "https://assets-mod.factorio.com"
 	maxThumbnailBytes         = 5 * 1024 * 1024 // 5 MiB safety cap per image
+	negMarkerTTL              = 7 * 24 * time.Hour
 )
 
 // ThumbnailCacheStats summarizes the local Mod Portal thumbnail image cache on disk.
@@ -32,16 +34,18 @@ type thumbFlight struct {
 	done        chan struct{}
 	data        []byte
 	contentType string
+	source      string
 	err         error
 }
 
-// ThumbnailCache caches Factorio Mod Portal thumbnail images on local disk with
-// concurrent-request deduplication and a soft disk-size cap.
+// ThumbnailCache caches Factorio Mod Portal and local mod thumbnail images on disk with
+// concurrent-request deduplication, negative caching, and a soft disk-size budget.
 type ThumbnailCache struct {
 	dir      string
 	baseURL  string
 	maxBytes int64
 	client   *http.Client
+	apiSem   chan struct{}
 
 	mu       sync.Mutex
 	inflight map[string]*thumbFlight
@@ -59,6 +63,7 @@ func NewThumbnailCache(dir string, maxBytes int64) *ThumbnailCache {
 		client: &http.Client{
 			Timeout: 15 * time.Second,
 		},
+		apiSem:   make(chan struct{}, 4),
 		inflight: make(map[string]*thumbFlight),
 	}
 }
@@ -94,6 +99,11 @@ func (tc *ThumbnailCache) filePathFor(cleanPath string) string {
 	return filepath.Join(tc.dir, hex.EncodeToString(sum[:])+ext)
 }
 
+func (tc *ThumbnailCache) modKeyPrefix(modName string) string {
+	sum := sha256.Sum256([]byte("mod:" + strings.ToLower(strings.TrimSpace(modName))))
+	return filepath.Join(tc.dir, "m_"+hex.EncodeToString(sum[:]))
+}
+
 func contentTypeForImage(filePath string, data []byte) string {
 	switch strings.ToLower(filepath.Ext(filePath)) {
 	case ".png":
@@ -109,6 +119,150 @@ func contentTypeForImage(filePath string, data []byte) string {
 		return http.DetectContentType(data)
 	}
 	return "application/octet-stream"
+}
+
+func extForContentType(ct string) string {
+	switch strings.ToLower(ct) {
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".png"
+	}
+}
+
+// GetModCached checks if a thumbnail (or fresh negative marker) for modName is already on disk.
+func (tc *ThumbnailCache) GetModCached(modName string) (data []byte, contentType string, negHit bool, ok bool) {
+	prefix := tc.modKeyPrefix(modName)
+	for _, ext := range []string{".png", ".jpg", ".webp", ".gif"} {
+		p := prefix + ext
+		if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
+			return b, contentTypeForImage(p, b), false, true
+		}
+	}
+	negPath := prefix + ".none"
+	if info, err := os.Stat(negPath); err == nil {
+		if time.Since(info.ModTime()) < negMarkerTTL {
+			return nil, "", true, true
+		}
+		_ = os.Remove(negPath)
+	}
+	return nil, "", false, false
+}
+
+// PutModCached atomically stores thumbnail bytes for modName in the disk cache.
+func (tc *ThumbnailCache) PutModCached(modName string, data []byte, contentType string) {
+	if len(data) == 0 || len(data) > maxThumbnailBytes {
+		return
+	}
+	if err := os.MkdirAll(tc.dir, 0o755); err != nil {
+		return
+	}
+	prefix := tc.modKeyPrefix(modName)
+	_ = os.Remove(prefix + ".none")
+	dst := prefix + extForContentType(contentType)
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err == nil {
+		_ = os.Rename(tmp, dst)
+		go tc.pruneIfOverBudget()
+	}
+}
+
+// PutModNegative records that modName has no thumbnail so we don't repeatedly query the API.
+func (tc *ThumbnailCache) PutModNegative(modName string) {
+	if err := os.MkdirAll(tc.dir, 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(tc.modKeyPrefix(modName)+".none", nil, 0o644)
+}
+
+// DoModSingleflight deduplicates concurrent thumbnail resolution work for the same modName.
+func (tc *ThumbnailCache) DoModSingleflight(
+	ctx context.Context,
+	modName string,
+	fn func(context.Context) ([]byte, string, string, error),
+) ([]byte, string, string, error) {
+	key := "mod:" + strings.ToLower(strings.TrimSpace(modName))
+	tc.mu.Lock()
+	if fl, ok := tc.inflight[key]; ok {
+		tc.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, "", "", ctx.Err()
+		case <-fl.done:
+			return fl.data, fl.contentType, fl.source, fl.err
+		}
+	}
+	fl := &thumbFlight{done: make(chan struct{})}
+	tc.inflight[key] = fl
+	tc.mu.Unlock()
+
+	defer func() {
+		tc.mu.Lock()
+		delete(tc.inflight, key)
+		tc.mu.Unlock()
+		close(fl.done)
+	}()
+
+	data, ct, src, err := fn(ctx)
+	fl.data, fl.contentType, fl.source, fl.err = data, ct, src, err
+	return data, ct, src, err
+}
+
+// AcquireAPISlot limits concurrent upstream Mod Portal lookups when browsing Discover Portal.
+func (tc *ThumbnailCache) AcquireAPISlot(ctx context.Context) (func(), error) {
+	select {
+	case tc.apiSem <- struct{}{}:
+		return func() { <-tc.apiSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// ExtractLocalModThumbnail reads thumbnail.png directly from an installed Factorio mod's
+// .zip archive or unpacked directory (0 API calls, works offline & for local mods!).
+func ExtractLocalModThumbnail(modPath string, isDir bool) ([]byte, string, bool) {
+	if modPath == "" {
+		return nil, "", false
+	}
+	if isDir {
+		p := filepath.Join(modPath, "thumbnail.png")
+		if b, err := os.ReadFile(p); err == nil && len(b) > 0 && len(b) <= maxThumbnailBytes {
+			return b, http.DetectContentType(b), true
+		}
+		return nil, "", false
+	}
+	zr, err := zip.OpenReader(modPath)
+	if err != nil {
+		return nil, "", false
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(f.Name, "\\", "/")), "/")
+		parts := strings.Split(clean, "/")
+		// Match top-level "thumbnail.png" or "<mod_ver>/thumbnail.png"
+		if (len(parts) == 1 && strings.EqualFold(parts[0], "thumbnail.png")) ||
+			(len(parts) == 2 && strings.EqualFold(parts[1], "thumbnail.png")) {
+			rc, oerr := f.Open()
+			if oerr != nil {
+				return nil, "", false
+			}
+			b, rerr := io.ReadAll(io.LimitReader(rc, maxThumbnailBytes+1))
+			_ = rc.Close()
+			if rerr == nil && len(b) > 0 && len(b) <= maxThumbnailBytes {
+				return b, http.DetectContentType(b), true
+			}
+			return nil, "", false
+		}
+	}
+	return nil, "", false
 }
 
 // GetOrFetch returns the cached thumbnail bytes from disk if present, otherwise downloads
@@ -147,12 +301,30 @@ func (tc *ThumbnailCache) GetOrFetch(ctx context.Context, rawPath string) ([]byt
 		close(fl.done)
 	}()
 
-	data, ct, ferr := tc.fetchAndStore(ctx, cleanPath, dst)
+	data, ct, ferr := tc.fetchFromCDN(ctx, cleanPath)
+	if ferr == nil {
+		if err := os.MkdirAll(tc.dir, 0o755); err == nil {
+			tmp := dst + ".tmp"
+			if werr := os.WriteFile(tmp, data, 0o644); werr == nil {
+				_ = os.Rename(tmp, dst)
+				go tc.pruneIfOverBudget()
+			}
+		}
+	}
 	fl.data, fl.contentType, fl.err = data, ct, ferr
 	return data, ct, false, ferr
 }
 
-func (tc *ThumbnailCache) fetchAndStore(ctx context.Context, cleanPath, dst string) ([]byte, string, error) {
+// FetchFromCDN downloads a validated image directly from Factorio's asset CDN without touching disk.
+func (tc *ThumbnailCache) FetchFromCDN(ctx context.Context, rawPath string) ([]byte, string, error) {
+	cleanPath, err := SanitizeThumbnailPath(rawPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return tc.fetchFromCDN(ctx, cleanPath)
+}
+
+func (tc *ThumbnailCache) fetchFromCDN(ctx context.Context, cleanPath string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(tc.baseURL, "/")+cleanPath, nil)
 	if err != nil {
 		return nil, "", err
@@ -189,18 +361,10 @@ func (tc *ThumbnailCache) fetchAndStore(ctx context.Context, cleanPath, dst stri
 		}
 		ct = detected
 	}
-
-	if err := os.MkdirAll(tc.dir, 0o755); err == nil {
-		tmp := dst + ".tmp"
-		if werr := os.WriteFile(tmp, data, 0o644); werr == nil {
-			_ = os.Rename(tmp, dst)
-			go tc.pruneIfOverBudget()
-		}
-	}
 	return data, ct, nil
 }
 
-// Stats returns the current number of cached thumbnail files and total disk bytes.
+// Stats returns the current number of cached thumbnail image files and total disk bytes.
 func (tc *ThumbnailCache) Stats() ThumbnailCacheStats {
 	st := ThumbnailCacheStats{Dir: tc.dir}
 	entries, err := os.ReadDir(tc.dir)
@@ -208,7 +372,8 @@ func (tc *ThumbnailCache) Stats() ThumbnailCacheStats {
 		return st
 	}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), ".tmp") {
+		name := e.Name()
+		if e.IsDir() || strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".none") {
 			continue
 		}
 		if info, err := e.Info(); err == nil {
@@ -219,7 +384,7 @@ func (tc *ThumbnailCache) Stats() ThumbnailCacheStats {
 	return st
 }
 
-// Clear removes all locally cached thumbnail image files.
+// Clear removes all locally cached thumbnail image files and negative markers.
 func (tc *ThumbnailCache) Clear() (int, int64, error) {
 	entries, err := os.ReadDir(tc.dir)
 	if err != nil {
@@ -235,10 +400,11 @@ func (tc *ThumbnailCache) Clear() (int, int64, error) {
 			continue
 		}
 		p := filepath.Join(tc.dir, e.Name())
-		if info, ierr := e.Info(); ierr == nil {
+		isImg := !strings.HasSuffix(e.Name(), ".none") && !strings.HasSuffix(e.Name(), ".tmp")
+		if info, ierr := e.Info(); ierr == nil && isImg {
 			freed += info.Size()
 		}
-		if rerr := os.Remove(p); rerr == nil {
+		if rerr := os.Remove(p); rerr == nil && isImg {
 			removed++
 		}
 	}
@@ -261,7 +427,8 @@ func (tc *ThumbnailCache) pruneIfOverBudget() {
 	var files []item
 	var total int64
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), ".tmp") {
+		name := e.Name()
+		if e.IsDir() || strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".none") {
 			continue
 		}
 		info, err := e.Info()
@@ -270,7 +437,7 @@ func (tc *ThumbnailCache) pruneIfOverBudget() {
 		}
 		total += info.Size()
 		files = append(files, item{
-			path:    filepath.Join(tc.dir, e.Name()),
+			path:    filepath.Join(tc.dir, name),
 			size:    info.Size(),
 			modTime: info.ModTime(),
 		})
@@ -278,7 +445,6 @@ func (tc *ThumbnailCache) pruneIfOverBudget() {
 	if total <= tc.maxBytes {
 		return
 	}
-	// Evict oldest thumbnails first until we're down to 85% of budget
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].modTime.Before(files[j].modTime)
 	})

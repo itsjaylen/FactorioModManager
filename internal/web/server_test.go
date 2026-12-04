@@ -1,11 +1,13 @@
 package web
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -72,8 +74,8 @@ func TestWebEmbeddedUIAndCoreAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "FMM Web UI") {
-		t.Fatalf("GET / missing embedded UI marker")
+	if !strings.Contains(rec.Body.String(), "Factorio ModPack Manager") {
+		t.Fatalf("GET / missing embedded UI title")
 	}
 
 	// 2. Overview
@@ -106,10 +108,17 @@ func TestWebEmbeddedUIAndCoreAPI(t *testing.T) {
 		t.Fatalf("GET /api/packs/%s status = %d: %s", created.ID, rec.Code, rec.Body.String())
 	}
 
-	// 5. Toggle a builtin mod (space-age)
+	// 5. Toggle a builtin mod (space-age) + bulk enable/disable
 	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/mods/space-age/toggle", map[string]any{}, "http://localhost:4777")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("toggle mod status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/mods/bulk", map[string]any{
+		"action": "enable",
+		"mods":   []string{"space-age"},
+	}, "http://localhost:4777")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk enable status = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 6. Save and apply a toggle preset
@@ -290,5 +299,55 @@ func TestWebCachedModDescriptionAvoidsAPICalls(t *testing.T) {
 	recMiss := doJSON(t, h, http.MethodGet, "/api/portal/mods/not-cached-anywhere?cache_only=true", nil, "")
 	if recMiss.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for uncached cache_only lookup, got %d", recMiss.Code)
+	}
+}
+
+func TestWebLocalModZipThumbnailExtractionAndCache(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	mf, err := mgr.CreatePack("thumb-pack", "2.0", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a local mod zip containing info.json and thumbnail.png
+	fakePNG := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	}
+	zipPath := filepath.Join(mgr.PackModsDir(mf.ID), "local-cool-mod_1.0.0.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	wInfo, _ := zw.Create("local-cool-mod_1.0.0/info.json")
+	_, _ = wInfo.Write([]byte(`{"name":"local-cool-mod","version":"1.0.0","title":"Local Cool Mod","author":"dev","factorio_version":"2.0"}`))
+	wThumb, _ := zw.Create("local-cool-mod_1.0.0/thumbnail.png")
+	_, _ = wThumb.Write(fakePNG)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	// Reconcile so pack.json picks up local-cool-mod
+	if _, _, err := mgr.LoadAndReconcile(mf.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1st request extracts directly from local zip (0 API calls) and caches on disk
+	rec1 := doJSON(t, h, http.MethodGet, "/api/mods/local-cool-mod/thumbnail?pack="+mf.ID, nil, "")
+	if rec1.Code != http.StatusOK || rec1.Header().Get("X-FMM-Thumb-Cache") != "local" {
+		t.Fatalf("first local thumb = %d cache=%q, want 200 local", rec1.Code, rec1.Header().Get("X-FMM-Thumb-Cache"))
+	}
+	if !bytes.Equal(rec1.Body.Bytes(), fakePNG) {
+		t.Fatalf("unexpected PNG bytes from local zip")
+	}
+
+	// 2nd request serves straight from disk cache
+	rec2 := doJSON(t, h, http.MethodGet, "/api/mods/local-cool-mod/thumbnail?pack="+mf.ID, nil, "")
+	if rec2.Code != http.StatusOK || rec2.Header().Get("X-FMM-Thumb-Cache") != "hit" {
+		t.Fatalf("second local thumb = %d cache=%q, want 200 hit", rec2.Code, rec2.Header().Get("X-FMM-Thumb-Cache"))
 	}
 }

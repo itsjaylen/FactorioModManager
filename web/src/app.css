@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2e3443 transparent;
+  }
+
+  body {
+    margin: 0;
+    background: #111318;
+    color: #e4e7ee;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+}
+
+/* Safe rendered Factorio Mod Portal Markdown styles */
+.md-body {
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: #d4d8e2;
+  word-break: break-word;
+}
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
+  color: #f4f6fa;
+  font-weight: 700;
+  margin-top: 1.1em;
+  margin-bottom: 0.4em;
+  line-height: 1.3;
+}
+.md-body h1 { font-size: 1.15rem; border-bottom: 1px solid #272c38; padding-bottom: 0.25rem; }
+.md-body h2 { font-size: 1.02rem; }
+.md-body h3 { font-size: 0.92rem; }
+.md-body p { margin: 0.55em 0; }
+.md-body ul,
+.md-body ol { margin: 0.5em 0; padding-left: 1.35em; }
+.md-body ul { list-style: disc; }
+.md-body ol { list-style: decimal; }
+.md-body li { margin: 0.2em 0; }
+.md-body a { color: #fbbf24; text-decoration: underline; text-underline-offset: 2px; }
+.md-body a:hover { color: #fcd34d; }
+.md-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  background: #1c2029;
+  border: 1px solid #2b3140;
+  border-radius: 4px;
+  padding: 0.08rem 0.35rem;
+  color: #f3b562;
+}
+.md-body pre {
+  background: #0c0e13;
+  border: 1px solid #262b36;
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  overflow-x: auto;
+  margin: 0.65em 0;
+}
+.md-body pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #d4d8e2;
+}
+.md-body blockquote {
+  border-left: 3px solid #f08c2b;
+  padding-left: 0.75rem;
+  color: #9ca3b5;
+  margin: 0.6em 0;
+}
+.md-body hr {
+  border: none;
+  border-top: 1px solid #272c38;
+  margin: 0.9em 0;
+}
+.md-body img {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 0.5em 0;
+}

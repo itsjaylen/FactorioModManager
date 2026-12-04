@@ -95,87 +95,103 @@ func cmdPackage(tag, commit, buildDate string) error {
 	}
 	oxipngCache := make(map[string][]byte) // asset download URL -> extracted oxipng binary bytes
 
+	type buildVariant struct {
+		prefix string
+		tags   string
+	}
+	variants := []buildVariant{
+		{prefix: "fmm", tags: ""},          // All-in-One: CLI + TUI + embedded Web UI
+		{prefix: "fmm-cli", tags: "noweb"}, // Standalone CLI + TUI only (no embedded Web UI)
+	}
+
 	var archives []string
 	for _, t := range targets {
-		name := fmt.Sprintf("fmm_%s_%s_%s", tag, t.GOOS, t.GOARCH)
-		stageDir := filepath.Join(distDir, name)
-		if err := os.MkdirAll(stageDir, 0o755); err != nil {
-			return err
-		}
+		for _, v := range variants {
+			name := fmt.Sprintf("%s_%s_%s_%s", v.prefix, tag, t.GOOS, t.GOARCH)
+			stageDir := filepath.Join(distDir, name)
+			if err := os.MkdirAll(stageDir, 0o755); err != nil {
+				return err
+			}
 
-		ext := ""
-		if t.GOOS == "windows" {
-			ext = ".exe"
-		}
-		binName := "fmm" + ext
-		binPath := filepath.Join(stageDir, binName)
+			ext := ""
+			if t.GOOS == "windows" {
+				ext = ".exe"
+			}
+			binName := "fmm" + ext
+			binPath := filepath.Join(stageDir, binName)
 
-		fmt.Printf("Building %s/%s -> %s\n", t.GOOS, t.GOARCH, name)
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", binPath, "./cmd/fmm")
-		cmd.Env = append(os.Environ(),
-			"CGO_ENABLED=0",
-			"GOOS="+t.GOOS,
-			"GOARCH="+t.GOARCH,
-		)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("go build %s/%s: %w", t.GOOS, t.GOARCH, err)
-		}
+			fmt.Printf("Building %s (%s/%s) -> %s\n", v.prefix, t.GOOS, t.GOARCH, name)
+			buildArgs := []string{"build", "-trimpath"}
+			if v.tags != "" {
+				buildArgs = append(buildArgs, "-tags", v.tags)
+			}
+			buildArgs = append(buildArgs, "-ldflags", ldflags, "-o", binPath, "./cmd/fmm")
+			cmd := exec.Command("go", buildArgs...)
+			cmd.Env = append(os.Environ(),
+				"CGO_ENABLED=0",
+				"GOOS="+t.GOOS,
+				"GOARCH="+t.GOARCH,
+			)
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("go build %s %s/%s: %w", v.prefix, t.GOOS, t.GOARCH, err)
+			}
 
-		filesToPack := []string{binName}
-		execFiles := map[string]bool{binName: true}
+			filesToPack := []string{binName}
+			execFiles := map[string]bool{binName: true}
 
-		// Bundle matching oxipng binary right next to fmm so lossless PNG optimization works out of the box!
-		if len(oxipngAssets) > 0 {
-			if asset, ok := matchOxipngAsset(oxipngAssets, t.GOOS, t.GOARCH); ok {
-				oxiName := "oxipng" + ext
-				binBytes, cached := oxipngCache[asset.DownloadURL]
-				if !cached {
-					var dlErr error
-					binBytes, dlErr = downloadAndExtractOxipng(asset.DownloadURL, oxiName)
-					if dlErr != nil {
-						fmt.Fprintf(os.Stderr, "Warning: failed to bundle %s for %s/%s: %v\n", asset.Name, t.GOOS, t.GOARCH, dlErr)
-					} else {
-						oxipngCache[asset.DownloadURL] = binBytes
+			// Bundle matching oxipng binary right next to fmm so lossless PNG optimization works out of the box!
+			if len(oxipngAssets) > 0 {
+				if asset, ok := matchOxipngAsset(oxipngAssets, t.GOOS, t.GOARCH); ok {
+					oxiName := "oxipng" + ext
+					binBytes, cached := oxipngCache[asset.DownloadURL]
+					if !cached {
+						var dlErr error
+						binBytes, dlErr = downloadAndExtractOxipng(asset.DownloadURL, oxiName)
+						if dlErr != nil {
+							fmt.Fprintf(os.Stderr, "Warning: failed to bundle %s for %s/%s: %v\n", asset.Name, t.GOOS, t.GOARCH, dlErr)
+						} else {
+							oxipngCache[asset.DownloadURL] = binBytes
+						}
+					}
+					if len(binBytes) > 0 {
+						if err := os.WriteFile(filepath.Join(stageDir, oxiName), binBytes, 0o755); err != nil {
+							return err
+						}
+						filesToPack = append(filesToPack, oxiName)
+						execFiles[oxiName] = true
+						fmt.Printf("  + bundled %s (%s)\n", oxiName, asset.Name)
 					}
 				}
-				if len(binBytes) > 0 {
-					if err := os.WriteFile(filepath.Join(stageDir, oxiName), binBytes, 0o755); err != nil {
+			}
+
+			// Copy README.md and LICENSE (if present) into staging directory.
+			for _, extra := range []string{"README.md", "LICENSE"} {
+				if data, err := os.ReadFile(extra); err == nil {
+					if err := os.WriteFile(filepath.Join(stageDir, extra), data, 0o644); err != nil {
 						return err
 					}
-					filesToPack = append(filesToPack, oxiName)
-					execFiles[oxiName] = true
-					fmt.Printf("  + bundled %s (%s)\n", oxiName, asset.Name)
+					filesToPack = append(filesToPack, extra)
 				}
 			}
-		}
 
-		// Copy README.md and LICENSE (if present) into staging directory.
-		for _, extra := range []string{"README.md", "LICENSE"} {
-			if data, err := os.ReadFile(extra); err == nil {
-				if err := os.WriteFile(filepath.Join(stageDir, extra), data, 0o644); err != nil {
+			var archiveName string
+			if t.GOOS == "windows" {
+				archiveName = name + ".zip"
+				if err := writeZip(filepath.Join(distDir, archiveName), name, stageDir, filesToPack); err != nil {
 					return err
 				}
-				filesToPack = append(filesToPack, extra)
+			} else {
+				archiveName = name + ".tar.gz"
+				if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, execFiles); err != nil {
+					return err
+				}
 			}
-		}
-
-		var archiveName string
-		if t.GOOS == "windows" {
-			archiveName = name + ".zip"
-			if err := writeZip(filepath.Join(distDir, archiveName), name, stageDir, filesToPack); err != nil {
+			archives = append(archives, archiveName)
+			if err := os.RemoveAll(stageDir); err != nil {
 				return err
 			}
-		} else {
-			archiveName = name + ".tar.gz"
-			if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, execFiles); err != nil {
-				return err
-			}
-		}
-		archives = append(archives, archiveName)
-		if err := os.RemoveAll(stageDir); err != nil {
-			return err
 		}
 	}
 

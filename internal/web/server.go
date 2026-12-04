@@ -19,7 +19,7 @@ import (
 	"github.com/jaylen/factorio-modpackmanager/internal/pack"
 )
 
-//go:embed static/*
+//go:embed all:static
 var staticFS embed.FS
 
 // Server serves the embedded optional FMM Web UI and localhost REST + SSE API.
@@ -155,6 +155,7 @@ func (s *Server) registerRoutes() {
 
 	// Mods (handlers_mods.go)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/install", s.handleInstallMods)
+	s.mux.HandleFunc("POST /api/packs/{id}/mods/bulk", s.handleBulkMods)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/prune-orphans", s.handlePruneOrphans)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/{mod}/toggle", s.handleToggleMod)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/{mod}/pin", s.handlePinMod)
@@ -178,6 +179,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/portal/sync", s.handlePortalSync)
 	s.mux.HandleFunc("GET /api/portal/mods/{mod}", s.handlePortalModDetail)
 	s.mux.HandleFunc("GET /api/portal/thumbnail", s.handlePortalThumbnail)
+	s.mux.HandleFunc("GET /api/mods/{mod}/thumbnail", s.handleModThumbnail)
 	s.mux.HandleFunc("POST /api/thumbnails/clear", s.handleClearThumbnails)
 	s.mux.HandleFunc("POST /api/packs/{id}/thumbnails/prefetch", s.handlePrefetchThumbnails)
 	s.mux.HandleFunc("POST /api/config/web", s.handleUpdateWebConfig)

@@ -15,10 +15,10 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
 
-      mkPackage = pkgs:
+      mkPackage = { pkgs, withWeb ? true }:
         pkgs.buildGoModule {
-          pname = "fmm";
-          version = "0.2.0";
+          pname = if withWeb then "fmm" else "fmm-cli";
+          version = "0.3.0";
           src = ./.;
           subPackages = [ "cmd/fmm" ];
 
@@ -27,6 +27,8 @@
 
           # Run `nix build` once and replace with the computed sha256 if dependencies change.
           vendorHash = "sha256-GBsvKjVcuzi9KtK6Jk42vGMRIV6rVJshDXynjrrHiSU=";
+
+          tags = pkgs.lib.optionals (!withWeb) [ "noweb" ];
 
           nativeBuildInputs = [
             pkgs.installShellFiles
@@ -50,7 +52,11 @@
           '';
 
           meta = with pkgs.lib; {
-            description = "Prism-style external Factorio ModPack Manager (TUI + CLI)";
+            description =
+              if withWeb then
+                "Prism-style external Factorio ModPack Manager (CLI + TUI + Web UI)"
+              else
+                "Prism-style external Factorio ModPack Manager (Standalone CLI + TUI)";
             mainProgram = "fmm";
             license = licenses.mit;
             platforms = platforms.unix;
@@ -61,15 +67,17 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          fmm = mkPackage pkgs;
+          fmm = mkPackage { inherit pkgs; withWeb = true; };
+          fmm-cli = mkPackage { inherit pkgs; withWeb = false; };
         in
         {
-          inherit fmm;
+          inherit fmm fmm-cli;
           default = fmm;
         });
 
       overlays.default = final: prev: {
-        fmm = mkPackage final;
+        fmm = mkPackage { pkgs = final; withWeb = true; };
+        fmm-cli = mkPackage { pkgs = final; withWeb = false; };
       };
 
       # NixOS system-wide module:
@@ -193,6 +201,7 @@
               go
               gopls
               gotools
+              bun
             ];
           };
         });

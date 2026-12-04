@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -21,7 +19,6 @@ import (
 	"github.com/jaylen/factorio-modpackmanager/internal/portal"
 	"github.com/jaylen/factorio-modpackmanager/internal/resolver"
 	"github.com/jaylen/factorio-modpackmanager/internal/tui"
-	"github.com/jaylen/factorio-modpackmanager/internal/web"
 )
 
 type appContext struct {
@@ -93,7 +90,6 @@ func NewRootCommand() *cobra.Command {
 
 	root.AddCommand(
 		newTUICmd(),
-		newWebCmd(),
 		newPackCmd(),
 		newModCmd(),
 		newSnapshotCmd(),
@@ -103,6 +99,9 @@ func NewRootCommand() *cobra.Command {
 		newCacheCmd(),
 		newConfigCmd(),
 	)
+	if webCmd := newWebCmd(); webCmd != nil {
+		root.AddCommand(webCmd)
+	}
 	return root
 }
 
@@ -119,47 +118,6 @@ func newTUICmd() *cobra.Command {
 			return tui.Run(app.mgr)
 		},
 	}
-}
-
-func newWebCmd() *cobra.Command {
-	var addr string
-	var noOpen bool
-	var noThumbCache bool
-	cmd := &cobra.Command{
-		Use:   "web",
-		Short: "Launch the optional built-in localhost Web UI in your browser",
-		Long:  "Starts an embedded localhost HTTP server providing a graphical browser UI for managing modpacks, dependency graphs, snapshots, presets, mod-settings.dat, and the Mod Cache Pool.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			app, err := initApp()
-			if err != nil {
-				return err
-			}
-			defer app.Close()
-
-			listenAddr := app.cfg.Web.EffectiveAddr()
-			if cmd.Flags().Changed("addr") {
-				listenAddr = addr
-			}
-			openBrowser := app.cfg.Web.IsOpenBrowser()
-			if noOpen {
-				openBrowser = false
-			}
-			if noThumbCache {
-				f := false
-				app.cfg.Web.CacheThumbnails = &f
-			}
-
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-
-			srv := web.NewServer(app.mgr)
-			return srv.ListenAndServe(ctx, listenAddr, openBrowser)
-		},
-	}
-	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:4777", "Local address and port to listen on (overrides web.addr in config)")
-	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Do not automatically open the Web UI in your default browser")
-	cmd.Flags().BoolVar(&noThumbCache, "no-thumb-cache", false, "Disable local disk caching of Mod Portal thumbnails for this session")
-	return cmd
 }
 
 // --- pack commands ---
@@ -1891,9 +1849,7 @@ func newCacheCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Last Sync:         never\n")
 			}
-			th := web.NewThumbnailCache(app.cfg.ThumbnailsDir(), app.cfg.Web.EffectiveThumbnailCacheBytes()).Stats()
-			fmt.Printf("Thumbnail Cache:   %d image(s), %s (enabled: %v, cap: %d MiB, dir: %s)\n",
-				th.Count, formatBytes(th.Bytes), app.cfg.Web.IsCacheThumbnails(), app.cfg.Web.EffectiveThumbnailCacheMB(), th.Dir)
+			printThumbnailCacheStats(app.cfg)
 			return nil
 		},
 	}
@@ -1914,9 +1870,8 @@ func newCacheCmd() *cobra.Command {
 				}
 				fmt.Println("Cleared SQLite API cache.")
 			}
-			if clearThumbsOnly || clearAll {
-				tc := web.NewThumbnailCache(app.cfg.ThumbnailsDir(), app.cfg.Web.EffectiveThumbnailCacheBytes())
-				rem, freed, err := tc.Clear()
+			if clearThumbsOnly || (clearAll && webUIIncluded) {
+				rem, freed, err := clearThumbnailCache(app.cfg)
 				if err != nil {
 					return err
 				}

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/jaylen/factorio-modpackmanager/internal/factorio"
 	"github.com/jaylen/factorio-modpackmanager/internal/pack"
 	"github.com/jaylen/factorio-modpackmanager/internal/portal"
 )
@@ -25,6 +27,7 @@ func (s *Server) handlePortalSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	mods, total, err := s.mgr.Portal.Search(r.Context(), portal.SearchOptions{
 		Query:           q.Get("q"),
+		Category:        q.Get("category"),
 		FactorioVersion: q.Get("version"),
 		SortBy:          sortBy,
 		Limit:           80,
@@ -87,8 +90,19 @@ func (s *Server) handlePortalModDetail(w http.ResponseWriter, r *http.Request) {
 	cacheOnly := q.Get("cache_only") == "true" || q.Get("cache_only") == "1"
 	forceRefresh := q.Get("refresh") == "true" || q.Get("refresh") == "1"
 
-	// Check local SQLite detail cache first so we can report cache hit/miss accurately.
+	// Check local SQLite detail cache first so we serve full descriptions permanently
+	// without making repeat Mod Portal API calls (unless refresh=true is explicitly passed).
 	cached, isFull, notFound, cachedAt, ok, _ := s.mgr.Portal.Cache.GetDetail(r.Context(), modName)
+	if !forceRefresh && ok && isFull && !notFound && cached != nil {
+		w.Header().Set("X-FMM-Detail-Cache", "hit")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mod":       cached,
+			"cached":    true,
+			"is_full":   true,
+			"cached_at": cachedAt,
+		})
+		return
+	}
 	if cacheOnly {
 		if ok && !notFound && cached != nil {
 			w.Header().Set("X-FMM-Detail-Cache", "hit")
@@ -176,6 +190,148 @@ func (s *Server) handlePortalThumbnail(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+var errNoThumbnail = errors.New("no thumbnail available")
+
+// handleModThumbnail resolves and serves a mod's thumbnail image by mod name:
+//  1. Local disk thumbnail cache hit (instant, 0 API calls)
+//  2. Extract thumbnail.png directly from local installed mod .zip / directory (0 API calls!)
+//  3. SQLite mod_details cached path -> Factorio CDN -> save to local disk cache
+//  4. Throttled one-time Mod Portal /api/mods/{mod} lookup (cached in SQLite) -> Factorio CDN
+func (s *Server) handleModThumbnail(w http.ResponseWriter, r *http.Request) {
+	if !s.mgr.Config.Web.IsShowThumbnails() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	modName := strings.TrimSpace(r.PathValue("mod"))
+	if modName == "" || factorio.IsBuiltinMod(modName) {
+		http.NotFound(w, r)
+		return
+	}
+
+	cacheEnabled := s.mgr.Config.Web.IsCacheThumbnails()
+	if cacheEnabled {
+		if data, ct, negHit, ok := s.thumbs.GetModCached(modName); ok {
+			if negHit {
+				w.Header().Set("X-FMM-Thumb-Cache", "neg-hit")
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "public, max-age=604800")
+			w.Header().Set("X-FMM-Thumb-Cache", "hit")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
+	}
+
+	packID := strings.TrimSpace(r.URL.Query().Get("pack"))
+	if packID == "" {
+		packID = s.mgr.Config.ActivePack
+	}
+
+	data, ct, src, err := s.resolveModThumbnail(r.Context(), packID, modName, cacheEnabled)
+	if err != nil {
+		if errors.Is(err, errNoThumbnail) {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "thumbnail unavailable", http.StatusBadGateway)
+		return
+	}
+
+	// When disk caching is disabled and the thumbnail comes from CDN, redirect directly.
+	if src == "redirect" {
+		w.Header().Set("X-FMM-Thumb-Cache", "disabled")
+		http.Redirect(w, r, string(data), http.StatusFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	w.Header().Set("X-FMM-Thumb-Cache", src)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) resolveModThumbnail(ctx context.Context, packID, modName string, writeToDisk bool) ([]byte, string, string, error) {
+	return s.thumbs.DoModSingleflight(ctx, modName, func(ctx context.Context) ([]byte, string, string, error) {
+		// Re-check disk cache inside singleflight
+		if writeToDisk {
+			if data, ct, negHit, ok := s.thumbs.GetModCached(modName); ok {
+				if negHit {
+					return nil, "", "neg-hit", errNoThumbnail
+				}
+				return data, ct, "hit", nil
+			}
+		}
+
+		// 1. Try local installed mod .zip or unpacked directory first (0 API calls, works offline!)
+		if packID != "" {
+			if mf, err := s.mgr.LoadManifest(packID); err == nil {
+				if entry, ok := mf.Mods[modName]; ok && entry.FileName != "" {
+					modPath := filepath.Join(s.mgr.PackModsDir(mf.ID), entry.FileName)
+					if data, ct, found := ExtractLocalModThumbnail(modPath, entry.IsDir); found {
+						if writeToDisk {
+							s.thumbs.PutModCached(modName, data, ct)
+						}
+						return data, ct, "local", nil
+					}
+				}
+			}
+		}
+
+		// 2. Check SQLite mod_details cache for an already-known thumbnail path
+		thumbPath := ""
+		if s.mgr.Portal != nil && s.mgr.Portal.Cache != nil {
+			cached, _, notFound, _, ok, _ := s.mgr.Portal.Cache.GetDetail(ctx, modName)
+			if ok && !notFound && cached != nil {
+				thumbPath = strings.TrimSpace(cached.Thumbnail)
+			} else if !ok {
+				// 3. Throttled one-time Mod Portal lookup (cached in SQLite mod_details)
+				release, serr := s.thumbs.AcquireAPISlot(ctx)
+				if serr != nil {
+					return nil, "", "", serr
+				}
+				modInfo, merr := s.mgr.Portal.GetMod(ctx, modName, false)
+				release()
+				if merr == nil && modInfo != nil {
+					thumbPath = strings.TrimSpace(modInfo.Thumbnail)
+				}
+			}
+		}
+
+		// Factorio uses "/assets/.thumb.png" as its generic empty placeholder
+		if thumbPath == "" || thumbPath == "/assets/.thumb.png" {
+			if writeToDisk {
+				s.thumbs.PutModNegative(modName)
+			}
+			return nil, "", "", errNoThumbnail
+		}
+
+		cleanPath, serr := SanitizeThumbnailPath(thumbPath)
+		if serr != nil {
+			if writeToDisk {
+				s.thumbs.PutModNegative(modName)
+			}
+			return nil, "", "", errNoThumbnail
+		}
+
+		if !writeToDisk {
+			return []byte(strings.TrimRight(s.thumbs.baseURL, "/") + cleanPath), "", "redirect", nil
+		}
+
+		data, ct, ferr := s.thumbs.FetchFromCDN(ctx, cleanPath)
+		if ferr != nil {
+			return nil, "", "", ferr
+		}
+		s.thumbs.PutModCached(modName, data, ct)
+		return data, ct, "miss", nil
+	})
+}
+
 func (s *Server) handleClearThumbnails(w http.ResponseWriter, r *http.Request) {
 	removed, freed, err := s.thumbs.Clear()
 	if err != nil {
@@ -193,39 +349,24 @@ func (s *Server) handlePrefetchThumbnails(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusBadRequest, "thumbnail caching is disabled in config (web.cache_thumbnails = false)")
 		return
 	}
-	if s.mgr.Portal == nil || s.mgr.Portal.Cache == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "portal cache unavailable")
-		return
-	}
 	id := r.PathValue("id")
 	mf, err := s.mgr.LoadManifest(id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	names := make([]string, 0, len(mf.Mods))
+	var modNames []string
 	for name, entry := range mf.Mods {
 		if entry.Source != pack.SourceBuiltin {
-			names = append(names, name)
+			modNames = append(modNames, name)
 		}
 	}
-	thumbMap := s.mgr.Portal.Cache.GetThumbnails(r.Context(), names)
-	type jobItem struct {
-		mod  string
-		path string
-	}
-	var items []jobItem
-	for mod, p := range thumbMap {
-		if p != "" {
-			items = append(items, jobItem{mod: mod, path: p})
-		}
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].mod < items[j].mod })
-	if len(items) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"started": false, "message": "No cached portal thumbnails found for this pack (sync the Mod Portal catalog first)."})
+	sort.Strings(modNames)
+	if len(modNames) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"started": false, "message": "No non-builtin mods in this pack."})
 		return
 	}
-	if !s.tryStartJob(fmt.Sprintf("Caching %d mod thumbnails for %s", len(items), mf.Name)) {
+	if !s.tryStartJob(fmt.Sprintf("Caching %d mod thumbnails for %s", len(modNames), mf.Name)) {
 		writeJSONError(w, http.StatusConflict, "another background operation is running")
 		return
 	}
@@ -237,40 +378,43 @@ func (s *Server) handlePrefetchThumbnails(w http.ResponseWriter, r *http.Request
 		if workers < 1 {
 			workers = 1
 		}
-		ch := make(chan jobItem)
+		ch := make(chan string)
 		var wg sync.WaitGroup
 		var progMu sync.Mutex
-		doneCnt, hits, fetched, failed := 0, 0, 0, 0
+		doneCnt, cachedCnt, localCnt, fetchedCnt, missingCnt := 0, 0, 0, 0, 0
 
 		for i := 0; i < workers; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for it := range ch {
-					_, _, hit, err := s.thumbs.GetOrFetch(context.Background(), it.path)
+				for name := range ch {
+					_, _, src, err := s.resolveModThumbnail(context.Background(), mf.ID, name, true)
 					progMu.Lock()
 					doneCnt++
 					if err != nil {
-						failed++
-					} else if hit {
-						hits++
+						missingCnt++
+					} else if src == "hit" {
+						cachedCnt++
+					} else if src == "local" {
+						localCnt++
 					} else {
-						fetched++
+						fetchedCnt++
 					}
 					d := doneCnt
 					progMu.Unlock()
-					s.updateJobProgress(d, len(items), it.mod)
+					s.updateJobProgress(d, len(modNames), name)
 				}
 			}()
 		}
-		for _, it := range items {
-			ch <- it
+		for _, name := range modNames {
+			ch <- name
 		}
 		close(ch)
 		wg.Wait()
-		s.finishJob("success", fmt.Sprintf("Cached pack thumbnails: %d downloaded, %d already cached (%d unavailable).", fetched, hits, failed))
+		s.finishJob("success", fmt.Sprintf("Cached pack thumbnails: %d extracted locally, %d downloaded, %d already cached (%d no icon).",
+			localCnt, fetchedCnt, cachedCnt, missingCnt))
 	}()
-	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "total": len(items)})
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "total": len(modNames)})
 }
 
 func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {

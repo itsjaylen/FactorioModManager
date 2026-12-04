@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jaylen/factorio-modpackmanager/internal/config"
 	"github.com/jaylen/factorio-modpackmanager/internal/factorio"
 	"github.com/jaylen/factorio-modpackmanager/internal/pack"
 	"github.com/jaylen/factorio-modpackmanager/internal/portal"
@@ -32,16 +33,19 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	job := s.job
 	s.mu.Unlock()
 
+	cfgPath, _ := config.ConfigFilePath()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active_pack":       s.mgr.Config.ActivePack,
 		"factorio_version":  s.mgr.Config.FactorioVersion,
 		"factorio_running":  running,
 		"factorio_pid":      pid,
 		"username":          creds.Username,
+		"credentials_src":   creds.Source,
 		"link_mode":         s.mgr.Config.LinkMode,
 		"compression_mode":  s.mgr.Config.Compression.EffectiveMode(),
 		"compression_level": s.mgr.Config.Compression.EffectiveLevel(),
 		"oxipng_available":  oxi != "",
+		"oxipng_path":       oxi,
 		"cold_dedup":        s.mgr.Config.Compression.IsColdDedupEnabled(),
 		"web": map[string]any{
 			"addr":               s.mgr.Config.Web.EffectiveAddr(),
@@ -50,6 +54,42 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"show_thumbnails":    s.mgr.Config.Web.IsShowThumbnails(),
 			"thumbnail_cache_mb": s.mgr.Config.Web.EffectiveThumbnailCacheMB(),
 			"nix_managed":        s.mgr.Config.IsNixManaged(),
+		},
+		"config": map[string]any{
+			"config_path":             cfgPath,
+			"state_path":              s.mgr.Config.StateFilePath(),
+			"data_dir":                s.mgr.Config.DataDir,
+			"factorio_data_dir":       s.mgr.Config.FactorioDataDir,
+			"factorio_binary":         s.mgr.Config.FactorioBinary,
+			"factorio_version":        s.mgr.Config.FactorioVersion,
+			"cache_ttl_hours":         s.mgr.Config.CacheTTLHours,
+			"link_mode":               s.mgr.Config.LinkMode,
+			"concurrency":             s.mgr.Config.WorkerCount(),
+			"auto_backup_on_activate": s.mgr.Config.IsAutoBackupOnActivate(),
+			"auto_sync_settings_back": s.mgr.Config.IsAutoSyncSettingsBack(),
+			"default_space_age":       s.mgr.Config.IsDefaultSpaceAge(),
+			"default_isolated_saves":  s.mgr.Config.IsDefaultIsolatedSaves(),
+			"default_portal_sort":     s.mgr.Config.DefaultPortalSort,
+			"auto_resolve_deps":       s.mgr.Config.IsAutoResolveDeps(),
+			"nix_managed":             s.mgr.Config.IsNixManaged(),
+			"retention": map[string]any{
+				"enabled":                 s.mgr.Config.Retention.IsEnabled(),
+				"days":                    s.mgr.Config.Retention.EffectiveDays(),
+				"max_versions_per_mod":    s.mgr.Config.Retention.EffectiveMaxVersions(),
+				"max_snapshots":           s.mgr.Config.Retention.EffectiveMaxSnapshots(),
+				"auto_snapshot_on_update": s.mgr.Config.Retention.IsAutoSnapshotOnUpdate(),
+				"auto_prune":              s.mgr.Config.Retention.IsAutoPrune(),
+			},
+			"compression": map[string]any{
+				"enabled":                 s.mgr.Config.Compression.IsEnabled(),
+				"mode":                    s.mgr.Config.Compression.EffectiveMode(),
+				"level":                   s.mgr.Config.Compression.EffectiveLevel(),
+				"min_size_mb":             s.mgr.Config.Compression.EffectiveMinSizeMB(),
+				"min_savings_percent":     s.mgr.Config.Compression.EffectiveMinSavingsPercent(),
+				"auto_optimize_on_ingest": s.mgr.Config.Compression.IsAutoOptimizeOnIngest(),
+				"cold_dedup":              s.mgr.Config.Compression.IsColdDedupEnabled(),
+				"auto_cold_dedup":         s.mgr.Config.Compression.IsAutoColdDedup(),
+			},
 		},
 		"thumbnails": s.thumbs.Stats(),
 		"packs":      packs,
