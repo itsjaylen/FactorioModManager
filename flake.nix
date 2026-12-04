@@ -62,6 +62,64 @@
             platforms = platforms.unix;
           };
         };
+
+      mkDesktopPackage = pkgs:
+        let
+          desktopItem = pkgs.makeDesktopItem {
+            name = "fmm-desktop";
+            desktopName = "Factorio ModPack Manager";
+            genericName = "Factorio Mod Manager";
+            comment = "Prism-style external Factorio ModPack Manager";
+            exec = "fmm-desktop";
+            categories = [ "Game" "Utility" ];
+            terminal = false;
+          };
+        in
+        pkgs.buildGoModule {
+          pname = "fmm-desktop";
+          version = "0.3.0";
+          src = ./.;
+          modRoot = "desktop";
+          subPackages = [ "." ];
+
+          env.CGO_ENABLED = 1;
+          vendorHash = "sha256-WWag9ASVUlMJv2vTQ9tpCMiVWtXeHBHf3ciT90vYHFo=";
+
+          tags =
+            [ "desktop" "production" ]
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "webkit2_41" ];
+
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.makeWrapper
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.copyDesktopItems
+          ];
+
+          buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.gtk3
+            pkgs.webkitgtk_4_1
+          ];
+
+          desktopItems = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ desktopItem ];
+
+          ldflags = [ "-s" "-w" ];
+
+          postInstall = ''
+            if [ -f "$out/bin/desktop" ]; then
+              mv "$out/bin/desktop" "$out/bin/fmm-desktop"
+            fi
+            wrapProgram "$out/bin/fmm-desktop" \
+              --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.oxipng ]}
+          '';
+
+          meta = with pkgs.lib; {
+            description = "Native Wails Desktop UI for Factorio ModPack Manager (FMM)";
+            mainProgram = "fmm-desktop";
+            license = licenses.mit;
+            platforms = platforms.unix;
+          };
+        };
     in
     {
       packages = forAllSystems (system:
@@ -69,20 +127,23 @@
           pkgs = nixpkgs.legacyPackages.${system};
           fmm = mkPackage { inherit pkgs; withWeb = true; };
           fmm-cli = mkPackage { inherit pkgs; withWeb = false; };
+          fmm-desktop = mkDesktopPackage pkgs;
         in
         {
-          inherit fmm fmm-cli;
+          inherit fmm fmm-cli fmm-desktop;
           default = fmm;
         });
 
       overlays.default = final: prev: {
         fmm = mkPackage { pkgs = final; withWeb = true; };
         fmm-cli = mkPackage { pkgs = final; withWeb = false; };
+        fmm-desktop = mkDesktopPackage final;
       };
 
       # NixOS system-wide module:
       #   imports = [ inputs.fmm.nixosModules.default ];
       #   programs.fmm.enable = true;
+      #   programs.fmm.desktop.enable = true; # optional native Wails desktop app
       nixosModules.default = { config, lib, pkgs, ... }:
         let
           cfg = config.programs.fmm;
@@ -93,12 +154,22 @@
             package = lib.mkOption {
               type = lib.types.package;
               default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm;
-              description = "The fmm package to install.";
+              description = "The fmm package to install (use .fmm for AIO or .fmm-cli for CLI/TUI only).";
+            };
+            desktop = {
+              enable = lib.mkEnableOption "FMM native Wails Desktop App (fmm-desktop)";
+              package = lib.mkOption {
+                type = lib.types.package;
+                default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm-desktop;
+                description = "The fmm-desktop package to install.";
+              };
             };
           };
 
           config = lib.mkIf cfg.enable {
-            environment.systemPackages = [ cfg.package ];
+            environment.systemPackages =
+              [ cfg.package ]
+              ++ lib.optional cfg.desktop.enable cfg.desktop.package;
           };
         };
 
@@ -106,10 +177,15 @@
       #   imports = [ inputs.fmm.homeManagerModules.default ];
       #   programs.fmm = {
       #     enable = true;
+      #     # package = inputs.fmm.packages.${pkgs.stdenv.hostPlatform.system}.fmm-cli; # optional standalone CLI+TUI
+      #     desktop.enable = true; # optional native Wails desktop app (fmm-desktop) + .desktop launcher
       #     settings = {
       #       factorio_version = "2.1";
       #       link_mode = "reflink"; # auto | symlink | hardlink | reflink | copy
       #       concurrency = 8;
+      #       cache_ttl_hours = 24;
+      #       auto_sync_catalog = true;      # auto-sync SQLite catalog on startup when empty/stale
+      #       auto_sync_interval_hours = 0;  # 0 = startup check only; >0 = periodic sync while web/desktop is open
       #       retention = {
       #         enabled = true;
       #         days = 30;
@@ -133,6 +209,16 @@
       #         cache_thumbnails = true; # cache Mod Portal images locally in ~/.local/share/fmm/thumbnails
       #         show_thumbnails = true;
       #         thumbnail_cache_mb = 150;
+      #         compact = false;
+      #         ui_scale = 100;
+      #       };
+      #       desktop = {
+      #         width = 1120;
+      #         height = 720;
+      #         start_state = "normal"; # normal | maximised | fullscreen
+      #         frameless = false;
+      #         disable_dmabuf_renderer = true;
+      #         clear_wayland_hints = true;
       #       };
       #     };
       #     keybinds = {
@@ -159,7 +245,16 @@
             package = lib.mkOption {
               type = lib.types.package;
               default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm;
-              description = "The fmm package to install.";
+              description = "The fmm package to install (use .fmm for AIO or .fmm-cli for CLI/TUI only).";
+            };
+
+            desktop = {
+              enable = lib.mkEnableOption "FMM native Wails Desktop App (fmm-desktop)";
+              package = lib.mkOption {
+                type = lib.types.package;
+                default = self.packages.${pkgs.stdenv.hostPlatform.system}.fmm-desktop;
+                description = "The fmm-desktop package to install.";
+              };
             };
 
             settings = lib.mkOption {
@@ -183,7 +278,9 @@
           };
 
           config = lib.mkIf cfg.enable {
-            home.packages = [ cfg.package ];
+            home.packages =
+              [ cfg.package ]
+              ++ lib.optional cfg.desktop.enable cfg.desktop.package;
 
             xdg.configFile."fmm/config.json" = lib.mkIf (mergedSettings != { }) {
               source = jsonFormat.generate "fmm-config.json" mergedSettings;
@@ -203,6 +300,20 @@
               gotools
               bun
             ];
+          };
+
+          desktop = pkgs.mkShell {
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+              go
+              bun
+              wails
+            ];
+            buildInputs = with pkgs;
+              pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                gtk3
+                webkitgtk_4_1
+              ];
           };
         });
     };

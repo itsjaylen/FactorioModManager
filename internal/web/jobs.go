@@ -64,6 +64,7 @@ func (s *Server) finishJob(level, msg string) {
 
 func (s *Server) broadcastLocked() {
 	snap := s.job
+	listener := s.jobListener
 	for ch := range s.subscribers {
 		select {
 		case ch <- snap:
@@ -77,6 +78,9 @@ func (s *Server) broadcastLocked() {
 			default:
 			}
 		}
+	}
+	if listener != nil {
+		go listener(snap)
 	}
 }
 

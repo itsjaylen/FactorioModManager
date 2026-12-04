@@ -13,7 +13,28 @@ import type {
   WhyResponse,
 } from './types';
 
+interface WailsDesktopAPI {
+  APIRequest?: (
+    method: string,
+    urlPath: string,
+    bodyJSON: string
+  ) => Promise<{ status: number; body: string }>;
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const desktopApp = (window as unknown as { go?: { main?: { DesktopApp?: WailsDesktopAPI } } })
+    .go?.main?.DesktopApp;
+
+  if (desktopApp?.APIRequest) {
+    const payload = body !== undefined ? JSON.stringify(body) : '';
+    const res = await desktopApp.APIRequest(method, url, payload);
+    const data = res.body ? JSON.parse(res.body) : {};
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+    }
+    return data as T;
+  }
+
   const init: RequestInit = { method, headers: {} };
   if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
@@ -149,13 +170,29 @@ export const api = {
   },
 
   clearThumbnails: () => request<{ removed: number; freed_bytes: number }>('POST', '/api/thumbnails/clear'),
+  clearAPICache: () => request<{ cleared: boolean }>('POST', '/api/cache/clear'),
   prefetchThumbnails: (id: string) =>
     request<{ started: boolean; total?: number; message?: string }>(
       'POST',
       `/api/packs/${encodeURIComponent(id)}/thumbnails/prefetch`
     ),
-  updateWebConfig: (payload: Partial<Pick<WebSettings, 'cache_thumbnails' | 'show_thumbnails' | 'thumbnail_cache_mb'>>) =>
-    request<Partial<WebSettings>>('POST', '/api/config/web', payload),
+  updateWebConfig: (payload: {
+    auto_sync_catalog?: boolean;
+    auto_sync_interval_hours?: number;
+    cache_ttl_hours?: number;
+    cache_thumbnails?: boolean;
+    show_thumbnails?: boolean;
+    thumbnail_cache_mb?: number;
+    compact?: boolean;
+    ui_scale?: number;
+    desktop_width?: number;
+    desktop_height?: number;
+    desktop_start_state?: string;
+    desktop_frameless?: boolean;
+    disable_dmabuf_renderer?: boolean;
+    clear_wayland_hints?: boolean;
+    debug_inspector?: boolean;
+  }) => request<Partial<WebSettings>>('POST', '/api/config/web', payload),
 
   optimizePool: () => request<{ started: boolean }>('POST', '/api/pool/optimize'),
   prunePool: (force = false) => request<{ started: boolean }>('POST', '/api/pool/prune', { force }),
@@ -185,7 +222,20 @@ export function modThumbnailUrl(
   return `/api/mods/${encodeURIComponent(modName)}/thumbnail${qs}`;
 }
 
+interface WailsRuntime {
+  EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
+}
+
 export function subscribeEvents(onJob: (job: JobState) => void): () => void {
+  const wailsRT = (window as unknown as { runtime?: WailsRuntime }).runtime;
+  if (wailsRT?.EventsOn) {
+    return wailsRT.EventsOn('fmm:job', (data: unknown) => {
+      if (data && typeof data === 'object') {
+        onJob(data as JobState);
+      }
+    });
+  }
+
   let closed = false;
   let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;

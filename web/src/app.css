@@ -10,12 +10,20 @@
     scrollbar-color: #2e3443 transparent;
   }
 
-  body {
+  html,
+  body,
+  #app {
+    width: 100%;
+    height: 100%;
     margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  body {
     background: #111318;
     color: #e4e7ee;
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    overflow: hidden;
   }
 }
 

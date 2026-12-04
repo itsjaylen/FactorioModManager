@@ -273,6 +273,8 @@ var configKeyCompletions = []string{
 	"username\tFactorio Mod Portal username",
 	"token\tFactorio Mod Portal auth token",
 	"cache-ttl-hours\tAPI cache TTL in hours",
+	"auto-sync-catalog\tAuto-sync Mod Portal catalog on startup when empty/stale",
+	"auto-sync-interval-hours\tPeriodic background sync interval in hours (0 = startup only)",
 	"link-mode\tLink strategy: auto, symlink, hardlink, reflink, copy",
 	"workers\tConcurrent worker count (1-32)",
 	"auto-backup\tBack up existing Factorio mods/ on first activate",
@@ -301,6 +303,15 @@ var configKeyCompletions = []string{
 	"web-cache-thumbnails\tCache Mod Portal thumbnail images locally on disk",
 	"web-show-thumbnails\tShow Mod Portal thumbnail images in the Web UI",
 	"web-thumbnail-cache-mb\tSoft disk budget for cached thumbnails in MiB (default 150)",
+	"web-compact\tCompact mod list row density in Web/Desktop UI",
+	"web-ui-scale\tUI scale percentage 75-130 (default 100)",
+	"desktop-width\tInitial desktop window width in px (default 1120)",
+	"desktop-height\tInitial desktop window height in px (default 720)",
+	"desktop-start-state\tInitial desktop state: normal, maximised, fullscreen",
+	"desktop-frameless\tHide OS window titlebar/borders in desktop app",
+	"desktop-disable-dmabuf\tDisable WebKitGTK DMABUF renderer on Linux Wayland",
+	"desktop-clear-wayland-hints\tClear GTK max-size hints for Wayland tiling/fullscreen",
+	"desktop-debug-inspector\tOpen WebKit DevTools inspector on desktop startup",
 }
 
 func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -327,12 +338,15 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 			}, cobra.ShellCompDirectiveNoFileComp
 		case "default-portal-sort":
 			return []string{"downloads", "updated", "score", "name"}, cobra.ShellCompDirectiveNoFileComp
+		case "desktop-start-state":
+			return []string{"normal", "maximised", "fullscreen"}, cobra.ShellCompDirectiveNoFileComp
 		case "auto-backup", "auto-backup-on-activate",
 			"auto-sync-settings", "auto-sync-settings-back",
-			"default-space-age", "default-isolated-saves", "auto-resolve-deps",
+			"default-space-age", "default-isolated-saves", "auto-resolve-deps", "auto-sync-catalog",
 			"retention-enabled", "retention-auto-snapshot", "retention-auto-prune",
 			"compression-enabled", "compression-auto-optimize", "compression-cold-dedup", "compression-auto-dedup",
-			"web-open-browser", "web-cache-thumbnails", "web-show-thumbnails":
+			"web-open-browser", "web-cache-thumbnails", "web-show-thumbnails", "web-compact",
+			"desktop-frameless", "desktop-disable-dmabuf", "desktop-clear-wayland-hints", "desktop-debug-inspector":
 			return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
 		}
 	}

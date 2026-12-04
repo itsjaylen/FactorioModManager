@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jaylen/factorio-modpackmanager/internal/factorio"
 	"github.com/jaylen/factorio-modpackmanager/internal/pack"
@@ -66,6 +67,69 @@ func (s *Server) handlePortalSync(w http.ResponseWriter, r *http.Request) {
 		s.finishJob("success", fmt.Sprintf("Cached %d Factorio %s mods in SQLite.", cnt, ver))
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+}
+
+// StartAutoSync runs a non-blocking startup (and optional periodic) check to sync the local
+// Mod Portal SQLite catalog when auto_sync_catalog is enabled and the cache is empty or stale.
+// When the cache is still within cache_ttl_hours, zero network calls are made.
+func (s *Server) StartAutoSync(ctx context.Context) {
+	if s.mgr == nil || s.mgr.Config == nil || s.mgr.Portal == nil || s.mgr.Portal.Cache == nil {
+		return
+	}
+	if !s.mgr.Config.IsAutoSyncCatalog() {
+		return
+	}
+
+	maybeSync := func() {
+		if ctx.Err() != nil || !s.mgr.Config.IsAutoSyncCatalog() {
+			return
+		}
+		ver := s.mgr.Config.FactorioVersion
+		stats, err := s.mgr.Portal.Cache.Stats(ctx)
+		if err == nil && stats.CatalogCount > 0 && !stats.LastCatalogSync.IsZero() &&
+			time.Since(stats.LastCatalogSync) < s.mgr.Portal.CacheTTL &&
+			(ver == "" || stats.CatalogVersion == ver) {
+			return // Cache is fresh -> 0 API calls
+		}
+		if !s.tryStartJob("Auto-syncing Factorio " + ver + " Mod Portal catalog...") {
+			return
+		}
+		cnt, fetched, serr := s.mgr.Portal.SyncCatalog(ctx, ver, false)
+		if serr != nil {
+			s.finishJob("warn", "Auto-sync skipped: "+serr.Error())
+			return
+		}
+		if fetched {
+			s.finishJob("success", fmt.Sprintf("Auto-synced %d Factorio %s mods into SQLite cache.", cnt, ver))
+		} else {
+			s.finishJob("info", "")
+		}
+	}
+
+	go func() {
+		// Brief delay so initial UI render / IPC bindings settle first.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(1500 * time.Millisecond):
+		}
+		maybeSync()
+
+		interval := s.mgr.Config.EffectiveAutoSyncInterval()
+		if interval <= 0 {
+			return
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				maybeSync()
+			}
+		}
+	}()
 }
 
 // handlePortalModDetail returns full Mod Portal metadata (full Markdown description,
@@ -417,19 +481,56 @@ func (s *Server) handlePrefetchThumbnails(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "total": len(modNames)})
 }
 
+func (s *Server) handleClearAPICache(w http.ResponseWriter, r *http.Request) {
+	if s.mgr.Portal == nil || s.mgr.Portal.Cache == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "portal cache unavailable")
+		return
+	}
+	if err := s.mgr.Portal.Cache.Clear(r.Context()); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": true})
+}
+
 func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 	if s.mgr.Config.IsNixManaged() {
-		writeJSONError(w, http.StatusConflict, "config.json is managed by Nix (/nix/store) — set web.cache_thumbnails / web.show_thumbnails in programs.fmm.settings instead")
+		writeJSONError(w, http.StatusConflict, "config.json is managed by Nix (/nix/store) — edit programs.fmm.settings in your NixOS/Home Manager config instead")
 		return
 	}
 	var body struct {
-		CacheThumbnails  *bool `json:"cache_thumbnails"`
-		ShowThumbnails   *bool `json:"show_thumbnails"`
-		ThumbnailCacheMB *int  `json:"thumbnail_cache_mb"`
+		AutoSyncCatalog       *bool   `json:"auto_sync_catalog"`
+		AutoSyncIntervalHours *int    `json:"auto_sync_interval_hours"`
+		CacheTTLHours         *int    `json:"cache_ttl_hours"`
+		CacheThumbnails       *bool   `json:"cache_thumbnails"`
+		ShowThumbnails        *bool   `json:"show_thumbnails"`
+		ThumbnailCacheMB      *int    `json:"thumbnail_cache_mb"`
+		Compact               *bool   `json:"compact"`
+		UIScale               *int    `json:"ui_scale"`
+		DesktopWidth          *int    `json:"desktop_width"`
+		DesktopHeight         *int    `json:"desktop_height"`
+		DesktopStartState     *string `json:"desktop_start_state"`
+		DesktopFrameless      *bool   `json:"desktop_frameless"`
+		DisableDMABUF         *bool   `json:"disable_dmabuf_renderer"`
+		ClearWaylandHints     *bool   `json:"clear_wayland_hints"`
+		DebugInspector        *bool   `json:"debug_inspector"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if body.AutoSyncCatalog != nil {
+		v := *body.AutoSyncCatalog
+		s.mgr.Config.AutoSyncCatalog = &v
+	}
+	if body.AutoSyncIntervalHours != nil && *body.AutoSyncIntervalHours >= 0 {
+		s.mgr.Config.AutoSyncIntervalHours = *body.AutoSyncIntervalHours
+	}
+	if body.CacheTTLHours != nil && *body.CacheTTLHours > 0 {
+		s.mgr.Config.CacheTTLHours = *body.CacheTTLHours
+		if s.mgr.Portal != nil {
+			s.mgr.Portal.CacheTTL = time.Duration(*body.CacheTTLHours) * time.Hour
+		}
 	}
 	if body.CacheThumbnails != nil {
 		v := *body.CacheThumbnails
@@ -443,6 +544,39 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 		s.mgr.Config.Web.ThumbnailCacheMB = *body.ThumbnailCacheMB
 		s.thumbs.maxBytes = s.mgr.Config.Web.EffectiveThumbnailCacheBytes()
 	}
+	if body.Compact != nil {
+		v := *body.Compact
+		s.mgr.Config.Web.Compact = &v
+	}
+	if body.UIScale != nil && *body.UIScale >= 75 && *body.UIScale <= 130 {
+		s.mgr.Config.Web.UIScale = *body.UIScale
+	}
+	if body.DesktopWidth != nil && *body.DesktopWidth >= 400 {
+		s.mgr.Config.Desktop.Width = *body.DesktopWidth
+	}
+	if body.DesktopHeight != nil && *body.DesktopHeight >= 300 {
+		s.mgr.Config.Desktop.Height = *body.DesktopHeight
+	}
+	if body.DesktopStartState != nil {
+		s.mgr.Config.Desktop.StartState = *body.DesktopStartState
+		s.mgr.Config.Desktop.StartState = s.mgr.Config.Desktop.EffectiveStartState()
+	}
+	if body.DesktopFrameless != nil {
+		v := *body.DesktopFrameless
+		s.mgr.Config.Desktop.Frameless = &v
+	}
+	if body.DisableDMABUF != nil {
+		v := *body.DisableDMABUF
+		s.mgr.Config.Desktop.DisableDMABUF = &v
+	}
+	if body.ClearWaylandHints != nil {
+		v := *body.ClearWaylandHints
+		s.mgr.Config.Desktop.ClearWaylandHints = &v
+	}
+	if body.DebugInspector != nil {
+		v := *body.DebugInspector
+		s.mgr.Config.Desktop.DebugInspector = &v
+	}
 	if err := s.mgr.Config.Save(); err != nil {
 		writeJSONError(w, http.StatusConflict, err.Error())
 		return
@@ -451,6 +585,8 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 		"cache_thumbnails":   s.mgr.Config.Web.IsCacheThumbnails(),
 		"show_thumbnails":    s.mgr.Config.Web.IsShowThumbnails(),
 		"thumbnail_cache_mb": s.mgr.Config.Web.EffectiveThumbnailCacheMB(),
+		"compact":            s.mgr.Config.Web.IsCompact(),
+		"ui_scale":           s.mgr.Config.Web.EffectiveUIScale(),
 	})
 }
 

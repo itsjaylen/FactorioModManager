@@ -61,7 +61,19 @@ export interface WebSettings {
   cache_thumbnails: boolean;
   show_thumbnails: boolean;
   thumbnail_cache_mb: number;
+  compact: boolean;
+  ui_scale: number;
   nix_managed: boolean;
+}
+
+export interface DesktopSettings {
+  width: number;
+  height: number;
+  start_state: 'normal' | 'maximised' | 'fullscreen';
+  frameless: boolean;
+  disable_dmabuf_renderer: boolean;
+  clear_wayland_hints: boolean;
+  debug_inspector: boolean;
 }
 
 export interface FullConfigSummary {
@@ -72,6 +84,8 @@ export interface FullConfigSummary {
   factorio_binary: string;
   factorio_version: string;
   cache_ttl_hours: number;
+  auto_sync_catalog: boolean;
+  auto_sync_interval_hours: number;
   link_mode: string;
   concurrency: number;
   auto_backup_on_activate: boolean;
@@ -115,6 +129,7 @@ export interface OverviewResponse {
   oxipng_path: string;
   cold_dedup: boolean;
   web: WebSettings;
+  desktop: DesktopSettings;
   config: FullConfigSummary;
   thumbnails: ThumbnailCacheStats;
   packs: PackSummary[];

@@ -28,6 +28,9 @@ export interface InspectorTarget {
 export type ActiveModal =
   | null
   | { type: 'create-pack' }
+  | { type: 'create-snapshot' }
+  | { type: 'clone-pack' }
+  | { type: 'save-preset' }
   | { type: 'updates'; loading: boolean; statuses: UpdateStatus[]; error?: string }
   | { type: 'snapshot-diff'; snapId: string; loading: boolean; report?: DiffReport; error?: string }
   | { type: 'add-setting' };

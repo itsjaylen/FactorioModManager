@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -51,6 +52,13 @@ func main() {
 		}
 		if err := cmdPackage(os.Args[2], os.Args[3], os.Args[4]); err != nil {
 			fatalf("package failed: %v", err)
+		}
+	case "package-desktop":
+		if len(os.Args) != 5 {
+			fatalf("usage: go run scripts/release.go package-desktop <tag> <commit> <build-date>")
+		}
+		if err := cmdPackageDesktop(os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			fatalf("package-desktop failed: %v", err)
 		}
 	case "publish-gitea":
 		if len(os.Args) != 5 {
@@ -209,6 +217,114 @@ func cmdPackage(tag, commit, buildDate string) error {
 		return err
 	}
 	fmt.Printf("\nGenerated %s:\n%s", checksumPath, sumBuf.String())
+	return nil
+}
+
+// cmdPackageDesktop builds the native Wails desktop binary (`fmm-desktop`) for the current host OS/arch,
+// bundles matching oxipng + a Linux .desktop launcher, writes the archive into dist/, and updates dist/checksums.txt.
+func cmdPackageDesktop(tag, commit, buildDate string) error {
+	distDir := "dist"
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		return err
+	}
+
+	goos, goarch := runtime.GOOS, runtime.GOARCH
+	name := fmt.Sprintf("fmm-desktop_%s_%s_%s", tag, goos, goarch)
+	stageDir := filepath.Join(distDir, name)
+	if err := os.RemoveAll(stageDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		return err
+	}
+
+	ext := ""
+	tags := "desktop,production"
+	if goos == "windows" {
+		ext = ".exe"
+	} else if goos == "linux" {
+		tags = "desktop,production,webkit2_41"
+	}
+	binName := "fmm-desktop" + ext
+	absBinPath, err := filepath.Abs(filepath.Join(stageDir, binName))
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Building fmm-desktop (%s/%s) -> %s\n", goos, goarch, name)
+	cmd := exec.Command("go", "build", "-trimpath", "-tags", tags, "-ldflags", "-s -w", "-o", absBinPath, ".")
+	cmd.Dir = "desktop"
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go build fmm-desktop: %w", err)
+	}
+
+	filesToPack := []string{binName}
+	execFiles := map[string]bool{binName: true}
+
+	if os.Getenv("SKIP_OXIPNG_BUNDLE") != "1" {
+		if _, oxipngAssets, oxiErr := fetchLatestOxipngAssets(); oxiErr == nil && len(oxipngAssets) > 0 {
+			if asset, ok := matchOxipngAsset(oxipngAssets, goos, goarch); ok {
+				oxiName := "oxipng" + ext
+				if binBytes, dlErr := downloadAndExtractOxipng(asset.DownloadURL, oxiName); dlErr == nil && len(binBytes) > 0 {
+					if err := os.WriteFile(filepath.Join(stageDir, oxiName), binBytes, 0o755); err != nil {
+						return err
+					}
+					filesToPack = append(filesToPack, oxiName)
+					execFiles[oxiName] = true
+					fmt.Printf("  + bundled %s (%s)\n", oxiName, asset.Name)
+				}
+			}
+		}
+	}
+
+	if goos == "linux" {
+		desktopFile := "[Desktop Entry]\nType=Application\nName=FMM — Factorio ModPack Manager\nComment=Prism-style external Factorio ModPack Manager\nExec=fmm-desktop\nTerminal=false\nCategories=Game;Utility;\n"
+		if err := os.WriteFile(filepath.Join(stageDir, "fmm-desktop.desktop"), []byte(desktopFile), 0o644); err != nil {
+			return err
+		}
+		filesToPack = append(filesToPack, "fmm-desktop.desktop")
+	}
+
+	for _, extra := range []string{"README.md", "LICENSE"} {
+		if data, err := os.ReadFile(extra); err == nil {
+			if err := os.WriteFile(filepath.Join(stageDir, extra), data, 0o644); err != nil {
+				return err
+			}
+			filesToPack = append(filesToPack, extra)
+		}
+	}
+
+	var archiveName string
+	if goos == "windows" {
+		archiveName = name + ".zip"
+		if err := writeZip(filepath.Join(distDir, archiveName), name, stageDir, filesToPack); err != nil {
+			return err
+		}
+	} else {
+		archiveName = name + ".tar.gz"
+		if err := writeTarGz(filepath.Join(distDir, archiveName), name, stageDir, filesToPack, execFiles); err != nil {
+			return err
+		}
+	}
+	_ = os.RemoveAll(stageDir)
+
+	h, err := sha256File(filepath.Join(distDir, archiveName))
+	if err != nil {
+		return err
+	}
+	checksumPath := filepath.Join(distDir, "checksums.txt")
+	existing, _ := os.ReadFile(checksumPath)
+	line := fmt.Sprintf("%s  %s\n", h, archiveName)
+	if !strings.Contains(string(existing), archiveName) {
+		existing = append(existing, []byte(line)...)
+		if err := os.WriteFile(checksumPath, existing, 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Packaged %s (%s)\n", archiveName, h)
 	return nil
 }
 

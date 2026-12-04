@@ -9,16 +9,9 @@
   const saves = $derived(store.pack?.saves || []);
   const isolated = $derived(!!store.pack?.isolated_saves);
 
-  async function createSnap() {
+  function createSnap() {
     if (!store.selectedPackId) return;
-    const label = prompt('Snapshot label (optional):', '');
-    if (label === null) return;
-    try {
-      await api.createSnapshot(store.selectedPackId, label);
-      store.notify('Creating CoW snapshot...', 'info');
-    } catch (e) {
-      store.notify((e as Error).message, 'error');
-    }
+    store.modal = { type: 'create-snapshot' };
   }
 
   async function restoreSnap(snapId: string) {
@@ -44,18 +37,9 @@
     }
   }
 
-  async function savePreset() {
+  function savePreset() {
     if (!store.selectedPackId) return;
-    const name = prompt('Preset name (e.g. solo, coop, debug):');
-    if (!name) return;
-    const desc = prompt('Short description (optional):', '') || '';
-    try {
-      await api.savePreset(store.selectedPackId, name, desc);
-      store.notify(`Saved preset "${name}".`, 'success');
-      await store.refreshPack();
-    } catch (e) {
-      store.notify((e as Error).message, 'error');
-    }
+    store.modal = { type: 'save-preset' };
   }
 
   async function applyPreset(name: string) {

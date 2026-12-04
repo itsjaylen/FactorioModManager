@@ -215,6 +215,20 @@ jobs:
             "${{ steps.meta.outputs.commit }}" \
             "${{ steps.meta.outputs.build_date }}"
 
+      - name: Build & package native Desktop app (when GTK3/WebKitGTK available)
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk+-3.0 webkit2gtk-4.1; then
+            CGO_ENABLED=1 go run scripts/release.go package-desktop \
+              "${{ steps.meta.outputs.tag }}" \
+              "${{ steps.meta.outputs.commit }}" \
+              "${{ steps.meta.outputs.build_date }}"
+          else
+            echo "GTK3/WebKitGTK 4.1 headers not present on this runner; skipping native fmm-desktop archive (fmm AIO + fmm-cli packaged)."
+          fi
+
       - name: Publish release (GitHub)
         if: steps.meta.outputs.should_release == 'true' && github.server_url == 'https://github.com'
         uses: softprops/action-gh-release@v2

@@ -31,6 +31,21 @@ type Server struct {
 	mu          sync.Mutex
 	job         JobState
 	subscribers map[chan JobState]struct{}
+	jobListener func(JobState)
+}
+
+// StaticFS returns the embedded built Svelte frontend filesystem rooted at static/.
+func StaticFS() fs.FS {
+	sub, _ := fs.Sub(staticFS, "static")
+	return sub
+}
+
+// SetJobListener registers an optional callback notified whenever JobState changes
+// (used by the Wails desktop wrapper to push live progress over native IPC events).
+func (s *Server) SetJobListener(fn func(JobState)) {
+	s.mu.Lock()
+	s.jobListener = fn
+	s.mu.Unlock()
 }
 
 // NewServer constructs an FMM Web UI HTTP handler backed by mgr.
@@ -61,7 +76,9 @@ func (s *Server) Handler() http.Handler {
 				low := strings.ToLower(origin)
 				if !strings.HasPrefix(low, "http://127.0.0.1") &&
 					!strings.HasPrefix(low, "http://localhost") &&
-					!strings.HasPrefix(low, "http://[::1]") {
+					!strings.HasPrefix(low, "http://[::1]") &&
+					!strings.HasPrefix(low, "wails://") &&
+					!strings.HasPrefix(low, "http://wails.localhost") {
 					writeJSONError(w, http.StatusForbidden, "cross-origin mutation blocked")
 					return
 				}
@@ -85,6 +102,7 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string, openBrowser bo
 	if openBrowser {
 		go openInBrowser(url)
 	}
+	s.StartAutoSync(ctx)
 
 	srv := &http.Server{
 		Handler:           s.Handler(),
@@ -182,6 +200,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/mods/{mod}/thumbnail", s.handleModThumbnail)
 	s.mux.HandleFunc("POST /api/thumbnails/clear", s.handleClearThumbnails)
 	s.mux.HandleFunc("POST /api/packs/{id}/thumbnails/prefetch", s.handlePrefetchThumbnails)
+	s.mux.HandleFunc("POST /api/cache/clear", s.handleClearAPICache)
 	s.mux.HandleFunc("POST /api/config/web", s.handleUpdateWebConfig)
 	s.mux.HandleFunc("POST /api/pool/optimize", s.handlePoolOptimize)
 	s.mux.HandleFunc("POST /api/pool/prune", s.handlePoolPrune)

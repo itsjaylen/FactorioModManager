@@ -16,6 +16,12 @@
   let nsType = $state('auto');
   let nsVal = $state('');
 
+  // Snapshot / Clone / Preset forms (replaces window.prompt for WebKitGTK reliability)
+  let snapLabel = $state('');
+  let cloneName = $state('');
+  let presetName = $state('');
+  let presetDesc = $state('');
+
   $effect(() => {
     if (store.modal?.type === 'create-pack') {
       cpName = '';
@@ -28,6 +34,13 @@
       nsName = '';
       nsType = 'auto';
       nsVal = '';
+    } else if (store.modal?.type === 'create-snapshot') {
+      snapLabel = '';
+    } else if (store.modal?.type === 'clone-pack') {
+      cloneName = `${store.pack?.manifest.name || 'Pack'} Copy`;
+    } else if (store.modal?.type === 'save-preset') {
+      presetName = '';
+      presetDesc = '';
     }
   });
 
@@ -77,6 +90,48 @@
       await api.setSetting(store.selectedPackId, nsScope, nsName.trim(), nsVal, nsType);
       close();
       store.notify(`Saved ${nsName.trim()} = ${nsVal}`, 'success');
+      await store.refreshPack();
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
+
+  async function submitCreateSnapshot() {
+    if (!store.selectedPackId) return;
+    close();
+    try {
+      await api.createSnapshot(store.selectedPackId, snapLabel.trim());
+      store.notify('Creating CoW snapshot...', 'info');
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
+
+  async function submitClonePack() {
+    if (!store.selectedPackId || !cloneName.trim()) {
+      store.notify('Clone name is required.', 'warn');
+      return;
+    }
+    const target = cloneName.trim();
+    close();
+    try {
+      await api.clonePack(store.selectedPackId, target);
+      store.notify(`Cloning into "${target}"...`, 'info');
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
+
+  async function submitSavePreset() {
+    if (!store.selectedPackId || !presetName.trim()) {
+      store.notify('Preset name is required.', 'warn');
+      return;
+    }
+    const nm = presetName.trim();
+    try {
+      await api.savePreset(store.selectedPackId, nm, presetDesc.trim());
+      close();
+      store.notify(`Saved preset "${nm}".`, 'success');
       await store.refreshPack();
     } catch (e) {
       store.notify((e as Error).message, 'error');
@@ -309,6 +364,105 @@
           </button>
           <button onclick={submitAddSetting} class="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer">
             Save Setting
+          </button>
+        </div>
+
+      {:else if store.modal.type === 'create-snapshot'}
+        <div class="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+          <h2 class="text-sm font-bold text-zinc-100">Create CoW Snapshot</h2>
+          <button onclick={close} class="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="space-y-3 p-5 text-xs">
+          <p class="text-zinc-400">
+            Captures manifest, <code class="font-mono text-zinc-300">mod-list.json</code>, <code class="font-mono text-zinc-300">mod-settings.dat</code>, and CoW-cloned local mods with near-zero disk usage.
+          </p>
+          <div>
+            <label for="snap-label" class="mb-1 block font-semibold text-zinc-300">Snapshot Label (optional)</label>
+            <input
+              id="snap-label"
+              type="text"
+              bind:value={snapLabel}
+              onkeydown={(e) => e.key === 'Enter' && submitCreateSnapshot()}
+              placeholder="e.g. before-space-exploration-update"
+              class="w-full rounded-lg border border-zinc-700 bg-[#0d1017] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">
+          <button onclick={close} class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer">
+            Cancel
+          </button>
+          <button onclick={submitCreateSnapshot} class="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer">
+            Create Snapshot
+          </button>
+        </div>
+
+      {:else if store.modal.type === 'clone-pack'}
+        <div class="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+          <h2 class="text-sm font-bold text-zinc-100">Clone Modpack</h2>
+          <button onclick={close} class="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="space-y-3 p-5 text-xs">
+          <div>
+            <label for="clone-name" class="mb-1 block font-semibold text-zinc-300">New Pack Name</label>
+            <input
+              id="clone-name"
+              type="text"
+              bind:value={cloneName}
+              onkeydown={(e) => e.key === 'Enter' && submitClonePack()}
+              class="w-full rounded-lg border border-zinc-700 bg-[#0d1017] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">
+          <button onclick={close} class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer">
+            Cancel
+          </button>
+          <button onclick={submitClonePack} class="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer">
+            Clone Pack
+          </button>
+        </div>
+
+      {:else if store.modal.type === 'save-preset'}
+        <div class="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+          <h2 class="text-sm font-bold text-zinc-100">Save Toggle Preset</h2>
+          <button onclick={close} class="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="space-y-3 p-5 text-xs">
+          <div>
+            <label for="preset-name" class="mb-1 block font-semibold text-zinc-300">Preset Name</label>
+            <input
+              id="preset-name"
+              type="text"
+              bind:value={presetName}
+              placeholder="e.g. solo, coop, debug"
+              class="w-full rounded-lg border border-zinc-700 bg-[#0d1017] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="preset-desc" class="mb-1 block font-semibold text-zinc-300">Description (optional)</label>
+            <input
+              id="preset-desc"
+              type="text"
+              bind:value={presetDesc}
+              onkeydown={(e) => e.key === 'Enter' && submitSavePreset()}
+              placeholder="e.g. Multiplayer-safe mod toggles"
+              class="w-full rounded-lg border border-zinc-700 bg-[#0d1017] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">
+          <button onclick={close} class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer">
+            Cancel
+          </button>
+          <button onclick={submitSavePreset} class="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer">
+            Save Preset
           </button>
         </div>
       {/if}

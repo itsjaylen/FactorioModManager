@@ -371,6 +371,20 @@ func NewModel(mgr *pack.Manager) Model {
 }
 
 func (m Model) Init() tea.Cmd {
+	if m.mgr != nil && m.mgr.Config != nil && m.mgr.Portal != nil && m.mgr.Config.IsAutoSyncCatalog() {
+		ver := m.mgr.Config.FactorioVersion
+		stale := m.cacheStats.CatalogCount == 0 ||
+			m.cacheStats.LastCatalogSync.IsZero() ||
+			time.Since(m.cacheStats.LastCatalogSync) >= m.mgr.Portal.CacheTTL ||
+			(ver != "" && m.cacheStats.CatalogVersion != ver)
+		if stale {
+			mgr := m.mgr
+			return tea.Batch(m.spinner.Tick, func() tea.Msg {
+				cnt, fetched, err := mgr.Portal.SyncCatalog(context.Background(), ver, false)
+				return catalogSyncedMsg{count: cnt, fetched: fetched, err: err}
+			})
+		}
+	}
 	return m.spinner.Tick
 }
 

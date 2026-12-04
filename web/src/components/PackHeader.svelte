@@ -58,28 +58,14 @@
     }
   }
 
-  async function handleSnapshot() {
+  function handleSnapshot() {
     if (!mf) return;
-    const label = prompt('Snapshot label (optional):', '');
-    if (label === null) return;
-    try {
-      await api.createSnapshot(mf.id, label);
-      store.notify('Creating CoW snapshot...', 'info');
-    } catch (e) {
-      store.notify((e as Error).message, 'error');
-    }
+    store.modal = { type: 'create-snapshot' };
   }
 
-  async function handleClone() {
+  function handleClone() {
     if (!mf) return;
-    const name = prompt('New cloned pack name:', `${mf.name} Copy`);
-    if (!name) return;
-    try {
-      await api.clonePack(mf.id, name);
-      store.notify(`Cloning into "${name}"...`, 'info');
-    } catch (e) {
-      store.notify((e as Error).message, 'error');
-    }
+    store.modal = { type: 'clone-pack' };
   }
 
   async function handleToggleIsolated() {

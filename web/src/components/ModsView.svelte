@@ -16,8 +16,12 @@
 
   type ModFilter = 'all' | 'enabled' | 'disabled' | 'pinned' | 'local' | 'stray';
 
-  const ROW_HEIGHT = 66;
   const OVERSCAN = 8;
+
+  let compactOverride = $state<boolean | null>(null);
+  const compact = $derived(compactOverride ?? !!store.overview?.web?.compact);
+  const ROW_HEIGHT = $derived(compact ? 46 : 66);
+  const CARD_HEIGHT = $derived(compact ? 40 : 60);
 
   let search = $state('');
   let filter = $state<ModFilter>('all');
@@ -240,7 +244,16 @@
       {/if}
       Select visible ({filtered.length})
     </button>
-    <span>Click any mod row to inspect description, deps &amp; rollbacks</span>
+    <div class="flex items-center gap-3">
+      <button
+        onclick={() => (compactOverride = !compact)}
+        class="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
+        title="Toggle Compact / Comfortable row density (configure default via web.compact)"
+      >
+        Density: {compact ? 'Compact' : 'Cozy'}
+      </button>
+      <span class="hidden sm:inline">Click any mod to inspect description, deps &amp; rollbacks</span>
+    </div>
   </div>
 
   <!-- Virtualized Mod Rows Viewport (instant even for 1000+ mods!) -->
@@ -268,7 +281,7 @@
               tabindex="0"
               onclick={() => store.inspectInstalled(mod)}
               onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && store.inspectInstalled(mod)}
-              style="height: 60px;"
+              style={`height: ${CARD_HEIGHT}px;`}
               class="group flex items-center gap-3 rounded-xl border px-3 transition cursor-pointer {activeInspector
                 ? 'border-amber-500/50 bg-[#1c212e]'
                 : 'border-zinc-800/70 bg-[#161a23] hover:border-zinc-700 hover:bg-[#1a1f2a]'} {!mod.enabled
@@ -300,11 +313,11 @@
                     alt=""
                     loading="lazy"
                     onerror={() => (brokenIcons = { ...brokenIcons, [mod.name]: true })}
-                    class="h-10 w-10 shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 object-cover"
+                    class="{compact ? 'h-7 w-7 rounded-md' : 'h-10 w-10 rounded-lg'} shrink-0 border border-zinc-800 bg-zinc-900 object-cover"
                   />
                 {:else}
                   <div
-                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-xs font-bold text-zinc-400"
+                    class="flex {compact ? 'h-7 w-7 rounded-md text-[10px]' : 'h-10 w-10 rounded-lg text-xs'} shrink-0 items-center justify-center border border-zinc-800 bg-zinc-900 font-bold text-zinc-400"
                   >
                     {mod.source === 'builtin' ? '⚙' : (mod.title || mod.name)[0]?.toUpperCase()}
                   </div>
@@ -314,9 +327,12 @@
               <!-- Title + 1-line Cached Summary -->
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
-                  <span class="truncate text-sm font-semibold text-zinc-100">
+                  <span class="truncate {compact ? 'text-xs' : 'text-sm'} font-semibold text-zinc-100">
                     {mod.title || mod.name}
                   </span>
+                  {#if compact}
+                    <span class="hidden truncate font-mono text-[10px] text-zinc-500 md:inline">{mod.name}</span>
+                  {/if}
                   {#if mod.pinned}
                     <span
                       class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-amber-300"
@@ -331,16 +347,18 @@
                     </span>
                   {/if}
                 </div>
-                <div class="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
-                  <span class="shrink-0 font-mono text-[11px] text-zinc-500">{mod.name}</span>
-                  {#if mod.summary}
-                    <span class="text-zinc-600">•</span>
-                    <span class="truncate text-zinc-400">{mod.summary}</span>
-                  {:else if mod.author}
-                    <span class="text-zinc-600">•</span>
-                    <span class="truncate text-zinc-500">by {mod.author}</span>
-                  {/if}
-                </div>
+                {#if !compact}
+                  <div class="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
+                    <span class="shrink-0 font-mono text-[11px] text-zinc-500">{mod.name}</span>
+                    {#if mod.summary}
+                      <span class="text-zinc-600">•</span>
+                      <span class="truncate text-zinc-400">{mod.summary}</span>
+                    {:else if mod.author}
+                      <span class="text-zinc-600">•</span>
+                      <span class="truncate text-zinc-500">by {mod.author}</span>
+                    {/if}
+                  </div>
+                {/if}
               </div>
 
               <!-- Metadata Pills -->

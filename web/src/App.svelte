@@ -14,12 +14,51 @@
   import PoolView from './components/PoolView.svelte';
   import ConfigView from './components/ConfigView.svelte';
   import ModInspector from './components/ModInspector.svelte';
+  import PackOverviewPanel from './components/PackOverviewPanel.svelte';
   import Modals from './components/Modals.svelte';
   import ToastStack from './components/ToastStack.svelte';
 
   const jobPct = $derived(
     store.job.total > 0 ? Math.min(100, Math.round((store.job.done / store.job.total) * 100)) : 0
   );
+
+  function applyZoom(pct: number) {
+    const clamped = Math.min(130, Math.max(75, pct));
+    document.documentElement.style.fontSize = `${(16 * clamped) / 100}px`;
+    try {
+      localStorage.setItem('fmm_ui_zoom', String(clamped));
+    } catch {
+      // ignore storage failures
+    }
+  }
+
+  function handleZoomKey(e: KeyboardEvent) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    const cur = Number(localStorage.getItem('fmm_ui_zoom') || '100') || 100;
+    if (e.key === '=' || e.key === '+') {
+      e.preventDefault();
+      applyZoom(cur + 5);
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      applyZoom(cur - 5);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      applyZoom(100);
+    }
+  }
+
+  let zoomInitialized = false;
+  $effect(() => {
+    const cfgScale = store.overview?.web?.ui_scale;
+    if (!zoomInitialized && cfgScale) {
+      zoomInitialized = true;
+      const saved = Number(localStorage.getItem('fmm_ui_zoom') || '0');
+      const target = saved >= 75 && saved <= 130 ? saved : cfgScale;
+      if (target !== 100) {
+        document.documentElement.style.fontSize = `${(16 * target) / 100}px`;
+      }
+    }
+  });
 
   onMount(() => {
     const stopSSE = store.startSSE();
@@ -32,7 +71,9 @@
   });
 </script>
 
-<div class="flex h-screen w-screen overflow-hidden bg-[#111318] text-zinc-100">
+<svelte:window onkeydown={handleZoomKey} />
+
+<div class="flex h-full w-full overflow-hidden bg-[#111318] text-zinc-100">
   <!-- Modrinth-style Left Global Rail -->
   <LeftRail />
 
@@ -118,9 +159,11 @@
         {/if}
       </main>
 
-      <!-- Shared Right-Hand Master-Detail Inspector -->
+      <!-- Shared Right-Hand Master-Detail Inspector or Pack Overview Panel -->
       {#if store.inspector && (store.section === 'portal' || (store.section === 'packs' && store.packTab === 'mods'))}
         <ModInspector />
+      {:else if store.section === 'packs' && store.packTab === 'mods' && store.pack}
+        <PackOverviewPanel />
       {/if}
     </div>
   </div>
