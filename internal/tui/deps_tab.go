@@ -186,12 +186,8 @@ func (m Model) handleDepsKey(k string) (tea.Model, tea.Cmd) {
 				if err != nil {
 					m.setStatus(statusErr, err.Error())
 				} else {
-					st := "disabled"
-					if newState {
-						st = "enabled"
-					}
-					m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s", target, st))
 					m.reloadAll()
+					m.setToggleModStatus(target, newState)
 				}
 			}
 			return m, nil
@@ -236,12 +232,8 @@ func (m Model) handleDepsKey(k string) (tea.Model, tea.Cmd) {
 			if err != nil {
 				m.setStatus(statusErr, err.Error())
 			} else {
-				st := "disabled"
-				if newState {
-					st = "enabled"
-				}
-				m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s (mod-list.json synced)", target, st))
 				m.reloadAll()
+				m.setToggleModStatus(target, newState)
 			}
 		}
 	case k == "e":
@@ -378,6 +370,31 @@ func (m Model) renderDepsTab(width, height int) []string {
 		lines = append(lines, clampLine(mutedStyle.Render("Enter: drill into graph  •  f: cycle role  •  /: search  •  e: export HTML graph"), width))
 	}
 	return lines
+}
+
+func (m *Model) setToggleModStatus(modName string, enabled bool) {
+	stateStr := "disabled"
+	if enabled {
+		stateStr = "enabled"
+	}
+	if m.currentMF != nil && m.mgr.Config.ActivePack != m.currentMF.ID {
+		m.setStatus(statusWarn, fmt.Sprintf("%s %s in %q (NOT active pack %q — press 'a' in Packs pane to activate or 'L' to launch)",
+			modName, stateStr, m.currentMF.Name, m.mgr.Config.ActivePack))
+		return
+	}
+	if !enabled && m.depTree != nil {
+		if reqBy := m.depTree.RequiredBy[modName]; len(reqBy) > 0 {
+			shown := reqBy
+			extra := ""
+			if len(shown) > 3 {
+				extra = fmt.Sprintf(" +%d more", len(shown)-3)
+				shown = shown[:3]
+			}
+			m.setStatus(statusWarn, fmt.Sprintf("Disabled %s — ⚠ required by %s%s", modName, strings.Join(shown, ", "), extra))
+			return
+		}
+	}
+	m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s (mod-list.json synced — close Factorio before toggling if open)", modName, stateStr))
 }
 
 func renderDepRoleBadge(role string) string {
