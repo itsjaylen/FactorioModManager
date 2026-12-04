@@ -69,11 +69,11 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto bg-[#221f24] p-3">
+<div class="h-full overflow-y-auto bg-[var(--t-bg)] p-3">
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
     <!-- CoW Snapshots -->
-    <section class="flex flex-col overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-      <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+    <section class="flex flex-col overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+      <div class="flex h-9 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
         <div class="flex items-center gap-1.5">
           <Camera class="h-3.5 w-3.5 text-amber-400" />
           <h2 class="text-xs font-semibold text-zinc-100">
@@ -94,9 +94,9 @@
           No snapshots yet. Create one before large mod updates for instant CoW rollback.
         </p>
       {:else}
-        <div class="divide-y divide-[#302b34]">
+        <div class="divide-y divide-[var(--t-divider)]">
           {#each snaps as s (s.id)}
-            <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#2e2a32]">
+            <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[var(--t-elevated)]">
               <div class="min-w-0">
                 <div class="truncate text-xs font-medium text-zinc-100">{s.label || s.id}</div>
                 <div class="font-mono text-[10px] text-zinc-500 tabular-nums">
@@ -106,7 +106,7 @@
               <div class="flex shrink-0 items-center gap-1">
                 <button
                   onclick={() => store.openSnapshotDiffModal(s.id)}
-                  class="inline-flex h-6 items-center gap-1 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+                  class="inline-flex h-6 items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
                   title="Diff snapshot against current state"
                 >
                   <GitCompare class="h-3 w-3" />
@@ -135,8 +135,8 @@
 
     <div class="space-y-3">
       <!-- Toggle Presets -->
-      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-        <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+      <section class="overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+        <div class="flex h-9 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
           <div class="flex items-center gap-1.5">
             <Layers class="h-3.5 w-3.5 text-sky-400" />
             <h2 class="text-xs font-semibold text-zinc-100">
@@ -157,10 +157,10 @@
             No presets saved. Save zero-copy mod toggle sets (e.g. solo, co-op, debug) in <code class="font-mono text-zinc-400">pack.json</code>.
           </p>
         {:else}
-          <div class="divide-y divide-[#302b34]">
+          <div class="divide-y divide-[var(--t-divider)]">
             {#each presets as p (p.name)}
               {@const enCnt = Object.values(p.enabled || {}).filter(Boolean).length}
-              <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#2e2a32]">
+              <div class="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[var(--t-elevated)]">
                 <div class="min-w-0">
                   <div class="truncate text-xs font-medium text-zinc-100">{p.name}</div>
                   <div class="text-[11px] text-zinc-500">
@@ -188,8 +188,8 @@
       </section>
 
       <!-- Isolated Saves -->
-      <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-        <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+      <section class="overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+        <div class="flex h-9 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
           <div class="flex items-center gap-1.5">
             <HardDrive class="h-3.5 w-3.5 text-purple-400" />
             <h2 class="text-xs font-semibold text-zinc-100">Isolated Saves</h2>
@@ -197,7 +197,7 @@
           <span
             class="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium {isolated
               ? 'bg-purple-500/15 text-purple-300'
-              : 'bg-[#36313b] text-zinc-400'}"
+              : 'bg-[var(--t-hover)] text-zinc-400'}"
           >
             {isolated ? 'ENABLED' : 'SHARED'}
           </span>
@@ -210,9 +210,9 @@
               : 'Toggle the drive icon in the pack header to isolate saves per pack.'}
           </p>
         {:else}
-          <div class="divide-y divide-[#302b34]">
+          <div class="divide-y divide-[var(--t-divider)]">
             {#each saves as sv}
-              <div class="flex items-center justify-between px-3 py-1.5 text-xs hover:bg-[#2e2a32]">
+              <div class="flex items-center justify-between px-3 py-1.5 text-xs hover:bg-[var(--t-elevated)]">
                 <span class="truncate font-mono text-[11px] text-zinc-200">{sv.Name}</span>
                 <span class="shrink-0 font-mono text-[10px] text-zinc-500 tabular-nums">
                   {fmtBytes(sv.Size)} · {fmtDate(sv.ModTime)}

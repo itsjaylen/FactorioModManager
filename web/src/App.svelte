@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { Loader2 } from '@lucide/svelte';
   import { fmtBytes } from './lib/format';
+  import { applyTheme } from './lib/theme';
   import { store } from './lib/store.svelte';
   import TopToolbar from './components/TopToolbar.svelte';
   import InstancesView from './components/InstancesView.svelte';
@@ -19,8 +20,11 @@
     store.job.total > 0 ? Math.min(100, Math.round((store.job.done / store.job.total) * 100)) : 0
   );
 
+  let currentZoom = 100;
+
   function applyZoom(pct: number) {
     const clamped = Math.min(130, Math.max(75, pct));
+    currentZoom = clamped;
     document.documentElement.style.fontSize = `${(16 * clamped) / 100}px`;
     try {
       localStorage.setItem('fmm_ui_zoom', String(clamped));
@@ -35,13 +39,12 @@
       return;
     }
     if (!e.ctrlKey && !e.metaKey) return;
-    const cur = Number(localStorage.getItem('fmm_ui_zoom') || '100') || 100;
     if (e.key === '=' || e.key === '+') {
       e.preventDefault();
-      applyZoom(cur + 5);
+      applyZoom(currentZoom + 5);
     } else if (e.key === '-' || e.key === '_') {
       e.preventDefault();
-      applyZoom(cur - 5);
+      applyZoom(currentZoom - 5);
     } else if (e.key === '0') {
       e.preventDefault();
       applyZoom(100);
@@ -53,12 +56,28 @@
     const cfgScale = store.overview?.web?.ui_scale;
     if (!zoomInitialized && cfgScale) {
       zoomInitialized = true;
-      const saved = Number(localStorage.getItem('fmm_ui_zoom') || '0');
+      let saved = 0;
+      try {
+        saved = Number(localStorage.getItem('fmm_ui_zoom') || '0');
+      } catch {
+        saved = 0;
+      }
       const target = saved >= 75 && saved <= 130 ? saved : cfgScale;
+      currentZoom = target;
       if (target !== 100) {
         document.documentElement.style.fontSize = `${(16 * target) / 100}px`;
       }
     }
+  });
+
+  $effect(() => {
+    if (store.themeOverride) {
+      applyTheme(store.themeOverride.theme, store.themeOverride.colors);
+      return;
+    }
+    const webCfg = store.overview?.web;
+    if (!webCfg) return;
+    applyTheme(webCfg.theme, webCfg.theme_colors);
   });
 
   onMount(() => {
@@ -74,7 +93,7 @@
 
 <svelte:window onkeydown={handleGlobalKey} />
 
-<div class="flex h-full w-full flex-col overflow-hidden bg-[#221f24] text-[#e5e1e8]">
+<div class="flex h-full w-full flex-col overflow-hidden bg-[var(--t-bg)] text-[var(--t-text)]">
   <!-- Prism Top Toolbar -->
   <TopToolbar />
 
@@ -101,17 +120,17 @@
 
   <!-- Compact Prism Bottom Status Bar (shows live job progress when busy) -->
   <footer
-    class="flex h-6 shrink-0 items-center justify-between gap-3 border-t border-[#3d3842] bg-[#2b272e] px-2.5 font-mono text-[10px] text-[#a9a2b0] select-none"
+    class="flex h-6 shrink-0 items-center justify-between gap-3 border-t border-[var(--t-border)] bg-[var(--t-surface)] px-2.5 font-mono text-[10px] text-[var(--t-muted)] select-none"
   >
     {#if store.job.busy}
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <Loader2 class="h-3 w-3 shrink-0 animate-spin text-[#86d156]" />
-        <span class="truncate text-[#e5e1e8]">{store.job.label || 'Working...'}</span>
-        <div class="h-1.5 w-36 shrink-0 overflow-hidden rounded-[2px] bg-[#1b181d]">
+        <Loader2 class="h-3 w-3 shrink-0 animate-spin text-[var(--t-accent)]" />
+        <span class="truncate text-[var(--t-text)]">{store.job.label || 'Working...'}</span>
+        <div class="h-1.5 w-36 shrink-0 overflow-hidden rounded-[2px] bg-[var(--t-well)]">
           {#if store.job.total > 0}
-            <div class="h-full bg-[#86d156] transition-all duration-150" style={`width: ${jobPct}%`}></div>
+            <div class="h-full bg-[var(--t-accent)] transition-all duration-150" style={`width: ${jobPct}%`}></div>
           {:else}
-            <div class="h-full w-1/3 animate-pulse bg-[#86d156]"></div>
+            <div class="h-full w-1/3 animate-pulse bg-[var(--t-accent)]"></div>
           {/if}
         </div>
         <span class="truncate tabular-nums">

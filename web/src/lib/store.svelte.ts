@@ -30,6 +30,7 @@ export type ActiveModal =
   | { type: 'create-pack' }
   | { type: 'create-snapshot' }
   | { type: 'clone-pack' }
+  | { type: 'change-group' }
   | { type: 'save-preset' }
   | { type: 'updates'; loading: boolean; statuses: UpdateStatus[]; error?: string }
   | { type: 'snapshot-diff'; snapId: string; loading: boolean; report?: DiffReport; error?: string }
@@ -45,6 +46,7 @@ class AppStore {
   packTab = $state<PackTab>('mods');
   inspector = $state<InspectorTarget | null>(null);
   modal = $state<ActiveModal>(null);
+  themeOverride = $state<{ theme: string; colors: Record<string, string> } | null>(null);
 
   job = $state<JobState>({
     busy: false,

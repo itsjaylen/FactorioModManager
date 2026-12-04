@@ -77,22 +77,22 @@
   }
 </script>
 
-<div class="flex h-full flex-col overflow-hidden bg-[#221f24]">
+<div class="flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
   <!-- Compact Toolbar -->
-  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+  <div class="flex flex-wrap items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5">
     <div class="relative min-w-[200px] flex-1 max-w-xs">
       <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
       <input
         type="search"
         bind:value={search}
         placeholder="Filter mod-settings.dat keys..."
-        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+        class="h-7 w-full rounded-md border border-[var(--t-border)] bg-[var(--t-well)] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
       />
     </div>
 
     <select
       bind:value={scope}
-      class="h-7 rounded-md border border-[#443e4a] bg-[#1b181d] px-2 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
+      class="h-7 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] px-2 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
     >
       <option value="">All Scopes</option>
       <option value="startup">startup</option>
@@ -116,7 +116,7 @@
 
   <!-- Column Header -->
   <div
-    class="grid h-7 shrink-0 grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[#3d3842] bg-[#262329] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
+    class="grid h-7 shrink-0 grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-bg)] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
   >
     <div>Scope</div>
     <div>Setting Name</div>
@@ -142,7 +142,7 @@
             {@const curVal = drafts[k] ?? s.value}
             <div
               style={`height: ${ROW_HEIGHT}px;`}
-              class="grid grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[#302b34] px-3 text-xs hover:bg-[#2c2830]"
+              class="grid grid-cols-[124px_1fr_64px_220px_76px] items-center gap-2 border-b border-[var(--t-divider)] px-3 text-xs hover:bg-[var(--t-elevated)]"
             >
               <div class="truncate font-mono text-[10px] text-zinc-400">{s.scope}</div>
               <div class="truncate font-mono text-[11px] text-zinc-100" title={s.name}>{s.name}</div>
@@ -174,7 +174,7 @@
                     value={curVal}
                     oninput={(e) => (drafts = { ...drafts, [k]: (e.currentTarget as HTMLInputElement).value })}
                     onkeydown={(e) => e.key === 'Enter' && saveSetting(s.scope, s.name, curVal, s.type)}
-                    class="h-6 w-full rounded border border-[#443e4a] bg-[#1b181d] px-2 font-mono text-[11px] text-zinc-100 focus:border-amber-500/70 focus:outline-none"
+                    class="h-6 w-full rounded border border-[var(--t-border)] bg-[var(--t-well)] px-2 font-mono text-[11px] text-zinc-100 focus:border-amber-500/70 focus:outline-none"
                   />
                 {/if}
               </div>

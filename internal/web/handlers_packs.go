@@ -55,6 +55,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"thumbnail_cache_mb": s.mgr.Config.Web.EffectiveThumbnailCacheMB(),
 			"compact":            s.mgr.Config.Web.IsCompact(),
 			"ui_scale":           s.mgr.Config.Web.EffectiveUIScale(),
+			"theme":              s.mgr.Config.Web.EffectiveTheme(),
+			"theme_colors":       s.mgr.Config.Web.ThemeColors,
 			"nix_managed":        s.mgr.Config.IsNixManaged(),
 		},
 		"desktop": map[string]any{
@@ -218,10 +220,13 @@ func (s *Server) handleGetPack(w http.ResponseWriter, r *http.Request) {
 		return strings.ToLower(mods[i].Name) < strings.ToLower(mods[j].Name)
 	})
 
+	iconPath, _, iconUpdated := s.mgr.PackIconPath(mf.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"manifest":  mf,
-		"is_active": s.mgr.Config.ActivePack == mf.ID,
-		"mods":      mods,
+		"manifest":        mf,
+		"is_active":       s.mgr.Config.ActivePack == mf.ID,
+		"has_icon":        iconPath != "",
+		"icon_updated_at": iconUpdated,
+		"mods":            mods,
 		"warnings":  warns,
 		"health":    health,
 		"dep_summary": map[string]int{

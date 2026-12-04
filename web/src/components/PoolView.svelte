@@ -98,9 +98,9 @@
   }
 </script>
 
-<div class="flex h-full flex-col overflow-hidden bg-[#221f24]">
+<div class="flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
   <!-- Compact Top Header -->
-  <header class="flex h-10 shrink-0 items-center justify-between border-b border-[#3d3842] bg-[#28242b] px-3">
+  <header class="flex h-10 shrink-0 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
     <h1 class="text-sm font-semibold tracking-tight text-zinc-50">Pool &amp; Storage</h1>
     <span class="font-mono text-[11px] text-zinc-500">
       link: {ov?.link_mode || 'auto'} · compression: {ov?.compression_mode || 'auto'} L{ov?.compression_level ?? 2}{ov?.oxipng_available ? ' + oxipng' : ''}
@@ -109,7 +109,7 @@
 
   <div class="flex-1 overflow-y-auto">
     <!-- Flat Hairline KPI Strip -->
-    <div class="grid grid-cols-2 border-b border-[#3d3842] bg-[#2b272e] lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[#3d3842]">
+    <div class="grid grid-cols-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[var(--t-border)]">
       <div class="px-3.5 py-2.5">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Total Pool Size</div>
         <div class="mt-0.5 font-mono text-base font-bold text-zinc-100 tabular-nums">{fmtBytes(totalPoolBytes)}</div>
@@ -148,7 +148,7 @@
     <!-- 3-Column Maintenance Grid -->
     <div class="grid grid-cols-1 gap-3 p-3 lg:grid-cols-3">
       <!-- Mod Archive Pool -->
-      <section class="flex flex-col justify-between rounded-md border border-[#3d3842] bg-[#28242b] p-3">
+      <section class="flex flex-col justify-between rounded-md border border-[var(--t-border)] bg-[var(--t-surface)] p-3">
         <div>
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
@@ -173,7 +173,7 @@
           </button>
           <button
             onclick={prunePool}
-            class="inline-flex h-7 items-center gap-1 rounded-md border border-[#47414e] bg-[#312c36] px-2.5 text-xs font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+            class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] px-2.5 text-xs font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
           >
             <Trash2 class="h-3 w-3" />
             Prune
@@ -182,7 +182,7 @@
       </section>
 
       <!-- Thumbnail Cache -->
-      <section class="flex flex-col justify-between rounded-md border border-[#3d3842] bg-[#28242b] p-3">
+      <section class="flex flex-col justify-between rounded-md border border-[var(--t-border)] bg-[var(--t-surface)] p-3">
         <div>
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
@@ -193,7 +193,7 @@
               {fmtBytes(thumbs?.bytes)} / {webCfg?.thumbnail_cache_mb ?? 150} MiB ({thumbUsagePct}%)
             </span>
           </div>
-          <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-[#36313b]">
+          <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--t-hover)]">
             <div class="h-full bg-sky-400 transition-all" style={`width: ${thumbUsagePct}%`}></div>
           </div>
           <div class="mt-1.5 flex items-center justify-between font-mono text-[10px] text-zinc-500 tabular-nums">
@@ -222,7 +222,7 @@
       </section>
 
       <!-- SQLite Portal Cache -->
-      <section class="flex flex-col justify-between rounded-md border border-[#3d3842] bg-[#28242b] p-3">
+      <section class="flex flex-col justify-between rounded-md border border-[var(--t-border)] bg-[var(--t-surface)] p-3">
         <div>
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
@@ -257,8 +257,8 @@
     </div>
 
     <!-- Full-Bleed Modpacks Table -->
-    <section class="mx-3 mb-3 overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-      <div class="flex h-8 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+    <section class="mx-3 mb-3 overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+      <div class="flex h-8 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
         <h2 class="text-xs font-semibold text-zinc-200">
           Installed Modpacks <span class="font-mono text-zinc-500 tabular-nums">({packs.length})</span>
         </h2>
@@ -268,7 +268,7 @@
         <div class="p-4 text-xs text-zinc-500">No modpacks created yet.</div>
       {:else}
         <table class="w-full border-collapse text-left text-xs">
-          <thead class="border-b border-[#3d3842] bg-[#262329] text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          <thead class="border-b border-[var(--t-border)] bg-[var(--t-bg)] text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
             <tr>
               <th class="px-3 py-1.5">Modpack</th>
               <th class="px-3 py-1.5">Factorio</th>
@@ -279,9 +279,9 @@
               <th class="px-3 py-1.5 text-right">Open</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-[#302b34]">
+          <tbody class="divide-y divide-[var(--t-divider)]">
             {#each packs as p (p.ID)}
-              <tr class="hover:bg-[#2e2a32]">
+              <tr class="hover:bg-[var(--t-elevated)]">
                 <td class="px-3 py-1.5 font-medium text-zinc-100">
                   <span class="inline-flex items-center gap-1.5">
                     {#if p.IsActive}
@@ -300,7 +300,7 @@
                   <span
                     class="rounded px-1.5 py-0.5 font-mono text-[10px] {p.IsolatedSaves
                       ? 'bg-purple-500/15 text-purple-300'
-                      : 'bg-[#36313b] text-zinc-400'}"
+                      : 'bg-[var(--t-hover)] text-zinc-400'}"
                   >
                     {p.IsolatedSaves ? 'isolated' : 'shared'}
                   </span>
@@ -308,7 +308,7 @@
                 <td class="px-3 py-1.5 text-right">
                   <button
                     onclick={() => store.selectPack(p.ID)}
-                    class="inline-flex h-6 items-center gap-1 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+                    class="inline-flex h-6 items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
                   >
                     <FolderOpen class="h-3 w-3" />
                     Open

@@ -21,62 +21,62 @@
 </script>
 
 <header
-  class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#3d3842] bg-[#2b272e] px-2 select-none"
+  class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-2 select-none"
 >
   <!-- Left Prism-Style Flat Toolbar Buttons -->
   <div class="flex items-center gap-0.5">
     <button
       onclick={() => (store.modal = { type: 'create-pack' })}
-      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs text-[#e5e1e8] hover:bg-[#3a3540] transition cursor-pointer"
+      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] transition cursor-pointer"
       title="Create a new isolated Factorio modpack"
     >
-      <PlusSquare class="h-3.5 w-3.5 text-[#c6bfd0]" />
+      <PlusSquare class="h-3.5 w-3.5 text-[var(--t-muted)]" />
       <span>Add Instance</span>
     </button>
 
-    <span class="mx-1 h-4 w-px bg-[#3d3842]"></span>
+    <span class="mx-1 h-4 w-px bg-[var(--t-border)]"></span>
 
     <button
       onclick={() => go('instances')}
       class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs transition cursor-pointer {store.section === 'instances' || store.section === 'edit'
-        ? 'bg-[#3d3743] text-white'
-        : 'text-[#cfc8d6] hover:bg-[#36313b] hover:text-white'}"
+        ? 'bg-[var(--t-hover)] text-white'
+        : 'text-[var(--t-text)] hover:bg-[var(--t-hover)] hover:text-white'}"
       title="View all modpack instances"
     >
-      <LayoutGrid class="h-3.5 w-3.5 text-[#c6bfd0]" />
+      <LayoutGrid class="h-3.5 w-3.5 text-[var(--t-muted)]" />
       <span>Instances</span>
     </button>
 
     <button
       onclick={() => go('portal')}
       class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs transition cursor-pointer {store.section === 'portal'
-        ? 'bg-[#3d3743] text-white'
-        : 'text-[#cfc8d6] hover:bg-[#36313b] hover:text-white'}"
+        ? 'bg-[var(--t-hover)] text-white'
+        : 'text-[var(--t-text)] hover:bg-[var(--t-hover)] hover:text-white'}"
       title="Browse Factorio Mod Portal"
     >
-      <Compass class="h-3.5 w-3.5 text-[#c6bfd0]" />
+      <Compass class="h-3.5 w-3.5 text-[var(--t-muted)]" />
       <span>Discover</span>
     </button>
 
     <button
       onclick={() => go('pool')}
       class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs transition cursor-pointer {store.section === 'pool'
-        ? 'bg-[#3d3743] text-white'
-        : 'text-[#cfc8d6] hover:bg-[#36313b] hover:text-white'}"
+        ? 'bg-[var(--t-hover)] text-white'
+        : 'text-[var(--t-text)] hover:bg-[var(--t-hover)] hover:text-white'}"
       title="Mod Cache Pool, Thumbnails & SQLite Cache"
     >
-      <Database class="h-3.5 w-3.5 text-[#c6bfd0]" />
+      <Database class="h-3.5 w-3.5 text-[var(--t-muted)]" />
       <span>Pool &amp; Folders</span>
     </button>
 
     <button
       onclick={() => go('config')}
       class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2.5 text-xs transition cursor-pointer {store.section === 'config'
-        ? 'bg-[#3d3743] text-white'
-        : 'text-[#cfc8d6] hover:bg-[#36313b] hover:text-white'}"
+        ? 'bg-[var(--t-hover)] text-white'
+        : 'text-[var(--t-text)] hover:bg-[var(--t-hover)] hover:text-white'}"
       title="FMM Settings & NixOS Configuration"
     >
-      <Settings class="h-3.5 w-3.5 text-[#c6bfd0]" />
+      <Settings class="h-3.5 w-3.5 text-[var(--t-muted)]" />
       <span>Settings</span>
     </button>
   </div>
@@ -85,21 +85,21 @@
   <div class="flex items-center gap-2">
     {#if ov?.factorio_running}
       <span
-        class="inline-flex items-center gap-1.5 rounded-[3px] bg-[#86d156]/15 px-2 py-0.5 font-mono text-[11px] text-[#9be06c]"
+        class="inline-flex items-center gap-1.5 rounded-[3px] bg-[var(--t-accent)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--t-accent)]"
         title={`Factorio is running (PID ${ov.factorio_pid})`}
       >
-        <span class="h-1.5 w-1.5 rounded-full bg-[#86d156] animate-pulse"></span>
+        <span class="h-1.5 w-1.5 rounded-full bg-[var(--t-accent)] animate-pulse"></span>
         Running
       </span>
     {/if}
 
     <button
       onclick={() => go('config')}
-      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2 text-xs text-[#cfc8d6] hover:bg-[#36313b] hover:text-white transition cursor-pointer"
+      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2 text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] hover:text-white transition cursor-pointer"
       title={ov?.username ? `Factorio Portal account: ${ov.username} (${ov.credentials_src})` : 'Factorio credentials not configured'}
     >
       <span
-        class="flex h-4 w-4 items-center justify-center rounded-[2px] bg-[#e69b35] font-mono text-[9px] font-black text-[#1a161c]"
+        class="flex h-4 w-4 items-center justify-center rounded-[2px] bg-[var(--t-secondary)] font-mono text-[9px] font-black text-[#1a161c]"
       >
         <User class="h-3 w-3" />
       </span>

@@ -217,21 +217,21 @@
 
 {#if target}
   <aside
-    class="flex h-full w-[380px] shrink-0 flex-col border-l border-[#3d3842] bg-[#2b272e]"
+    class="flex h-full w-[380px] shrink-0 flex-col border-l border-[var(--t-border)] bg-[var(--t-surface)]"
   >
     <!-- Inspector Header -->
-    <div class="shrink-0 border-b border-[#3d3842] p-3">
+    <div class="shrink-0 border-b border-[var(--t-border)] p-3">
       <div class="flex items-start gap-2.5">
         {#if displayThumb && !thumbBroken}
           <img
             src={displayThumb}
             alt=""
             onerror={() => (thumbBroken = true)}
-            class="h-11 w-11 shrink-0 rounded-md border border-[#3d3842] bg-[#1b181d] object-cover"
+            class="h-11 w-11 shrink-0 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] object-cover"
           />
         {:else}
           <div
-            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#3d3842] bg-[#2e2a32] font-mono text-sm font-bold text-zinc-400"
+            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] font-mono text-sm font-bold text-zinc-400"
           >
             {displayTitle[0]?.toUpperCase() || '?'}
           </div>
@@ -244,7 +244,7 @@
             </h2>
             <button
               onclick={() => store.closeInspector()}
-              class="rounded p-0.5 text-zinc-500 hover:bg-[#3a3440] hover:text-zinc-100 cursor-pointer"
+              class="rounded p-0.5 text-zinc-500 hover:bg-[var(--t-hover)] hover:text-zinc-100 cursor-pointer"
               title="Close Inspector (Esc)"
             >
               <X class="h-4 w-4" />
@@ -255,7 +255,7 @@
           </div>
           <div class="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
             {#if installed?.version || summary?.latest_release?.version || detail?.latest_release?.version}
-              <span class="rounded bg-[#36313b] px-1.5 py-0.5 text-zinc-200">
+              <span class="rounded bg-[var(--t-hover)] px-1.5 py-0.5 text-zinc-200">
                 v{installed?.version || detail?.latest_release?.version || summary?.latest_release?.version}
               </span>
             {/if}
@@ -291,7 +291,7 @@
             onclick={() => handleToggle(false)}
             class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition cursor-pointer {installed.enabled
               ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-              : 'border border-[#47414e] bg-[#312c36] text-zinc-300 hover:bg-[#3d3743]'}"
+              : 'border border-[var(--t-border)] bg-[var(--t-elevated)] text-zinc-300 hover:bg-[var(--t-hover)]'}"
           >
             <Check class="h-3 w-3" />
             {installed.enabled ? 'Enabled' : 'Disabled'}
@@ -299,7 +299,7 @@
           {#if !isBuiltin}
             <button
               onclick={handlePin}
-              class="inline-flex h-7 items-center gap-1 rounded-md border border-[#47414e] bg-[#312c36] px-2 text-xs font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+              class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-xs font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
             >
               <Pin class="h-3 w-3" />
               {installed.pinned ? 'Unpin' : 'Pin'}
@@ -327,7 +327,7 @@
             <select
               bind:value={selectedVersion}
               title="Choose mod version to install"
-              class="h-7 max-w-[140px] rounded-md border border-[#47414e] bg-[#1b181d] px-1.5 font-mono text-[11px] text-zinc-200 focus:border-amber-500/70 focus:outline-none"
+              class="h-7 max-w-[140px] rounded-md border border-[var(--t-border)] bg-[var(--t-well)] px-1.5 font-mono text-[11px] text-zinc-200 focus:border-amber-500/70 focus:outline-none"
             >
               <option value="">Latest (auto)</option>
               {#each sortedReleases as rel (rel.version)}
@@ -350,7 +350,7 @@
           <button
             onclick={() => loadDetail(modName, true)}
             disabled={detailLoading}
-            class="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#443e4a] bg-[#302b35] text-zinc-400 hover:bg-[#3a3440] hover:text-zinc-200 disabled:opacity-40 cursor-pointer"
+            class="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] text-zinc-400 hover:bg-[var(--t-hover)] hover:text-zinc-200 disabled:opacity-40 cursor-pointer"
             title="Refresh description from Mod Portal API"
           >
             <RefreshCw class="h-3 w-3 {detailLoading ? 'animate-spin' : ''}" />
@@ -360,7 +360,7 @@
     </div>
 
     <!-- Hairline Sub-Tabs -->
-    <div class="flex shrink-0 items-center gap-0.5 border-b border-[#3d3842] bg-[#252228] px-2">
+    <div class="flex shrink-0 items-center gap-0.5 border-b border-[var(--t-border)] bg-[var(--t-bg)] px-2">
       <button
         onclick={() => (subTab = 'overview')}
         class="h-8 border-b-2 px-2.5 text-xs font-medium transition cursor-pointer {subTab === 'overview'
@@ -414,7 +414,7 @@
                   href={`https://mods.factorio.com/mod/${encodeURIComponent(modName)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 rounded border border-[#443e4a] bg-[#302b35] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
+                  class="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
                 >
                   Mod Portal
                   <ExternalLink class="h-2.5 w-2.5" />
@@ -425,7 +425,7 @@
                   href={detail.source_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 rounded border border-[#443e4a] bg-[#302b35] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
+                  class="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
                 >
                   Source
                   <ExternalLink class="h-2.5 w-2.5" />
@@ -436,7 +436,7 @@
                   href={detail.homepage}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 rounded border border-[#443e4a] bg-[#302b35] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
+                  class="inline-flex items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
                 >
                   Homepage
                   <ExternalLink class="h-2.5 w-2.5" />
@@ -448,7 +448,7 @@
           {#if detail?.tags && detail.tags.length > 0}
             <div class="mb-2.5 flex flex-wrap gap-1">
               {#each detail.tags as tag}
-                <span class="rounded bg-[#312c36] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                <span class="rounded bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
                   #{tag}
                 </span>
               {/each}
@@ -464,7 +464,7 @@
               Built-in Factorio base / expansion content bundled with Factorio.
             </p>
           {:else if detailError}
-            <div class="rounded-md border border-[#443e4a] bg-[#302b35] p-2.5 text-xs text-zinc-400">
+            <div class="rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] p-2.5 text-xs text-zinc-400">
               {detailError}
             </div>
           {:else}
@@ -474,11 +474,11 @@
       {:else if subTab === 'versions'}
         <div class="space-y-2 text-xs">
           <div class="flex items-center justify-between gap-2">
-            <div class="inline-flex items-center rounded border border-[#443e4a] bg-[#1b181d] p-0.5">
+            <div class="inline-flex items-center rounded border border-[var(--t-border)] bg-[var(--t-well)] p-0.5">
               <button
                 onclick={() => (onlyCompatibleVersions = false)}
                 class="h-5 rounded px-2 text-[10px] font-medium cursor-pointer {!onlyCompatibleVersions
-                  ? 'bg-[#3d3743] text-amber-300'
+                  ? 'bg-[var(--t-hover)] text-amber-300'
                   : 'text-zinc-400 hover:text-zinc-200'}"
               >
                 All ({sortedReleases.length})
@@ -487,7 +487,7 @@
                 <button
                   onclick={() => (onlyCompatibleVersions = true)}
                   class="h-5 rounded px-2 text-[10px] font-medium cursor-pointer {onlyCompatibleVersions
-                    ? 'bg-[#3d3743] text-amber-300'
+                    ? 'bg-[var(--t-hover)] text-amber-300'
                     : 'text-zinc-400 hover:text-zinc-200'}"
                 >
                   Factorio {targetFacVer} ({compatibleReleaseCount})
@@ -502,11 +502,11 @@
               No releases compatible with Factorio {targetFacVer}.
             </div>
           {:else}
-            <div class="divide-y divide-[#302b34] rounded-md border border-[#3d3842] bg-[#28242b]">
+            <div class="divide-y divide-[var(--t-divider)] rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
               {#each visibleReleases as rel (rel.version)}
                 {@const isCurrent = installed?.version === rel.version}
                 {@const compat = isCompatibleFactorio(rel.info_json?.factorio_version, targetFacVer)}
-                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-[#2e2a32]">
+                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-[var(--t-elevated)]">
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="font-mono text-xs font-medium text-zinc-100 tabular-nums">
@@ -516,7 +516,7 @@
                         <span
                           class="rounded px-1 font-mono text-[10px] tabular-nums {compat
                             ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-[#36313b] text-zinc-500'}"
+                            : 'bg-[var(--t-hover)] text-zinc-500'}"
                         >
                           F{rel.info_json.factorio_version}
                         </span>
@@ -565,7 +565,7 @@
                   {#each whyData.why.RequiredBy as dep}
                     <button
                       onclick={() => store.inspectByName(dep)}
-                      class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                      class="rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
                     >
                       {dep}
                     </button>
@@ -585,7 +585,7 @@
                   {#each whyData.why.DependsOn as d}
                     <button
                       onclick={() => store.inspectByName(d.Target)}
-                      class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                      class="rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
                     >
                       {d.Optional ? '? ' : ''}{d.Target}
                     </button>
@@ -602,7 +602,7 @@
                   Chains from Roots
                 </div>
                 <pre
-                  class="max-h-36 overflow-auto rounded-md border border-[#3d3842] bg-[#1b181d] p-2 font-mono text-[11px] text-zinc-300"
+                  class="max-h-36 overflow-auto rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-2 font-mono text-[11px] text-zinc-300"
                 >{whyData.why.Chains.map((c) => c.join(' → ')).join('\n')}</pre>
               </div>
             {/if}
@@ -613,7 +613,7 @@
                 Rollback Versions ({whyData.rollback?.length ?? 0})
               </div>
               {#if whyData.rollback && whyData.rollback.length > 0}
-                <div class="divide-y divide-[#342f39] rounded-md border border-[#3d3842] bg-[#2c2830]">
+                <div class="divide-y divide-[var(--t-divider)] rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)]">
                   {#each whyData.rollback as cand}
                     <div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
                       <div class="min-w-0">
@@ -637,7 +637,7 @@
         {/if}
       {:else if subTab === 'changelog'}
         <pre
-          class="whitespace-pre-wrap rounded-md border border-[#3d3842] bg-[#1b181d] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-300"
+          class="whitespace-pre-wrap rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-300"
         >{detail?.changelog || 'No changelog available.'}</pre>
       {/if}
     </div>

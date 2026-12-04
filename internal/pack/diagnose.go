@@ -41,9 +41,17 @@ var (
 	reModNameParen   = regexp.MustCompile(`([A-Za-z0-9][A-Za-z0-9._-]*)\s*\(([^)]+)\)`)
 )
 
-// DiagnoseLog inspects Factorio's factorio-current.log (or a custom logPath) to identify
-// startup failures, Lua/prototype crashes, and implicated mods in packID.
+// DiagnoseLog inspects a pack's dedicated launch log (or Factorio's factorio-current.log / custom logPath)
+// to identify startup failures, Lua/prototype crashes, and implicated mods in packID.
 func (m *Manager) DiagnoseLog(packID, logPath string) (*DiagnoseReport, error) {
+	if strings.TrimSpace(logPath) == "" {
+		// Prefer the pack's own newest captured/isolated log if available and non-empty.
+		if strings.TrimSpace(packID) != "" {
+			if pLog := m.LatestPackLogPath(packID); pLog != "" {
+				logPath = pLog
+			}
+		}
+	}
 	if strings.TrimSpace(logPath) == "" {
 		if m.Config.FactorioDataDir == "" {
 			return nil, fmt.Errorf("factorio_data_dir not configured and no --log path provided")

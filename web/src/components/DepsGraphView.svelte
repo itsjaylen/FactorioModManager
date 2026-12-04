@@ -315,9 +315,9 @@
 
 <svelte:window onmousemove={onWindowMouseMove} onmouseup={onWindowMouseUp} onresize={draw} />
 
-<div class="flex h-full flex-col overflow-hidden bg-[#1b181d]">
+<div class="flex h-full flex-col overflow-hidden bg-[var(--t-well)]">
   <!-- Docked Single-Row Graph Toolbar -->
-  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+  <div class="flex flex-wrap items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5">
     <div class="relative w-44">
       <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
       <input
@@ -325,16 +325,16 @@
         bind:value={search}
         oninput={onSearchInput}
         placeholder="Jump to mod..."
-        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+        class="h-7 w-full rounded-md border border-[var(--t-border)] bg-[var(--t-well)] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
       />
     </div>
 
-    <div class="inline-flex items-center rounded-md border border-[#443e4a] bg-[#1b181d] p-0.5">
+    <div class="inline-flex items-center rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-0.5">
       {#each ['all', 'root', 'standalone', 'stray', 'shared'] as rf}
         <button
           onclick={() => (roleFilter = rf as typeof roleFilter)}
           class="h-6 rounded px-2 text-[11px] font-medium transition cursor-pointer {roleFilter === rf
-            ? 'bg-[#3d3743] text-amber-300'
+            ? 'bg-[var(--t-hover)] text-amber-300'
             : 'text-zinc-400 hover:text-zinc-200'}"
         >
           {rf === 'all' ? 'All' : rf === 'root' ? 'Roots' : rf === 'standalone' ? 'Standalone' : rf === 'stray' ? 'Stray' : 'Shared'}
@@ -344,7 +344,7 @@
 
     <button
       onclick={resetView}
-      class="inline-flex h-7 items-center gap-1 rounded-md border border-[#47414e] bg-[#312c36] px-2 text-xs text-zinc-300 hover:bg-[#3d3743] cursor-pointer"
+      class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-xs text-zinc-300 hover:bg-[var(--t-hover)] cursor-pointer"
     >
       <RotateCcw class="h-3 w-3" />
       Reset
@@ -389,7 +389,7 @@
     </div>
 
     {#if selectedNode}
-      <aside class="flex h-full w-[290px] shrink-0 flex-col overflow-y-auto border-l border-[#3d3842] bg-[#2b272e] p-3">
+      <aside class="flex h-full w-[290px] shrink-0 flex-col overflow-y-auto border-l border-[var(--t-border)] bg-[var(--t-surface)] p-3">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <h3 class="truncate text-xs font-semibold text-zinc-100">{selectedNode.title}</h3>
@@ -399,7 +399,7 @@
           </div>
           <button
             onclick={() => (selectedId = null)}
-            class="rounded p-0.5 text-zinc-500 hover:bg-[#3a3440] hover:text-zinc-100 cursor-pointer"
+            class="rounded p-0.5 text-zinc-500 hover:bg-[var(--t-hover)] hover:text-zinc-100 cursor-pointer"
           >
             <X class="h-3.5 w-3.5" />
           </button>
@@ -416,10 +416,10 @@
           {/if}
         </div>
 
-        <div class="mt-2.5 flex flex-wrap gap-1 border-b border-[#3d3842] pb-2.5">
+        <div class="mt-2.5 flex flex-wrap gap-1 border-b border-[var(--t-border)] pb-2.5">
           <button
             onclick={() => disableNode(selectedNode.id, false)}
-            class="h-6 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+            class="h-6 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
           >
             Disable
           </button>
@@ -443,7 +443,7 @@
                 {#each selectedNode.reqBy as dep}
                   <button
                     onclick={() => focusNode(dep)}
-                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                    class="rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
                   >
                     {dep}
                   </button>
@@ -463,7 +463,7 @@
                 {#each selectedNode.deps as dep}
                   <button
                     onclick={() => focusNode(dep)}
-                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
+                    class="rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 cursor-pointer"
                   >
                     {dep}
                   </button>
@@ -483,7 +483,7 @@
                 {#each selectedNode.optDeps as dep}
                   <button
                     onclick={() => focusNode(dep)}
-                    class="rounded border border-[#443e4a] bg-[#302b35] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 hover:border-amber-500/50 cursor-pointer"
+                    class="rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 hover:border-amber-500/50 cursor-pointer"
                   >
                     ? {dep}
                   </button>

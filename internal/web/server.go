@@ -170,6 +170,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/packs/{id}/updates/apply", s.handleApplyUpdates)
 	s.mux.HandleFunc("GET /api/packs/{id}/diagnose", s.handleDiagnose)
 	s.mux.HandleFunc("GET /api/packs/{id}/depgraph", s.handleDepGraph)
+	s.mux.HandleFunc("GET /api/packs/{id}/icon", s.handleGetPackIcon)
+	s.mux.HandleFunc("POST /api/packs/{id}/icon", s.handleSetPackIcon)
+	s.mux.HandleFunc("DELETE /api/packs/{id}/icon", s.handleDeletePackIcon)
+	s.mux.HandleFunc("POST /api/packs/{id}/meta", s.handleUpdatePackMeta)
+	s.mux.HandleFunc("GET /api/packs/{id}/logs", s.handleListPackLogs)
+	s.mux.HandleFunc("GET /api/packs/{id}/logs/content", s.handleReadPackLog)
+	s.mux.HandleFunc("DELETE /api/packs/{id}/logs", s.handleClearPackLogs)
 
 	// Mods (handlers_mods.go)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/install", s.handleInstallMods)
@@ -202,6 +209,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/packs/{id}/thumbnails/prefetch", s.handlePrefetchThumbnails)
 	s.mux.HandleFunc("POST /api/cache/clear", s.handleClearAPICache)
 	s.mux.HandleFunc("POST /api/config/web", s.handleUpdateWebConfig)
+	s.mux.HandleFunc("POST /api/config/theme", s.handleUpdateTheme)
 	s.mux.HandleFunc("POST /api/pool/optimize", s.handlePoolOptimize)
 	s.mux.HandleFunc("POST /api/pool/prune", s.handlePoolPrune)
 }

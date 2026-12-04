@@ -57,11 +57,11 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto bg-[#221f24] p-3">
+<div class="h-full overflow-y-auto bg-[var(--t-bg)] p-3">
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
     <!-- Dependency Health -->
-    <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-      <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+    <section class="overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+      <div class="flex h-9 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
         <div class="flex items-center gap-1.5">
           <AlertTriangle class="h-3.5 w-3.5 text-amber-400" />
           <h2 class="text-xs font-semibold text-zinc-100">
@@ -83,7 +83,7 @@
           <span>All enabled mod dependencies are healthy.</span>
         </div>
       {:else}
-        <div class="divide-y divide-[#302b34]">
+        <div class="divide-y divide-[var(--t-divider)]">
           {#each issues as iss}
             <div class="px-3 py-2 text-xs">
               <div class="flex items-center gap-1.5">
@@ -106,8 +106,8 @@
     </section>
 
     <!-- Crash Log Analyzer -->
-    <section class="overflow-hidden rounded-md border border-[#3d3842] bg-[#28242b]">
-      <div class="flex h-9 items-center justify-between border-b border-[#3d3842] bg-[#2b272e] px-3">
+    <section class="overflow-hidden rounded-md border border-[var(--t-border)] bg-[var(--t-surface)]">
+      <div class="flex h-9 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
         <div class="flex items-center gap-1.5">
           <Bug class="h-3.5 w-3.5 text-red-400" />
           <h2 class="text-xs font-semibold text-zinc-100">Crash Log Analyzer</h2>
@@ -115,7 +115,7 @@
         <button
           onclick={runDiagnose}
           disabled={diagLoading}
-          class="inline-flex h-6 items-center gap-1 rounded border border-[#47414e] bg-[#312c36] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#3d3743] disabled:opacity-40 cursor-pointer"
+          class="inline-flex h-6 items-center gap-1 rounded border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[var(--t-hover)] disabled:opacity-40 cursor-pointer"
         >
           <RefreshCw class="h-3 w-3 {diagLoading ? 'animate-spin' : ''}" />
           Analyze Log
@@ -155,7 +155,7 @@
                 <h3 class="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   Implicated Mods ({diag.ImplicatedMods.length})
                 </h3>
-                <div class="divide-y divide-[#302b34] rounded-md border border-[#3d3842] bg-[#262329]">
+                <div class="divide-y divide-[var(--t-divider)] rounded-md border border-[var(--t-border)] bg-[var(--t-bg)]">
                   {#each diag.ImplicatedMods as m}
                     <div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
                       <div class="min-w-0">
@@ -205,7 +205,7 @@
               <div>
                 <h3 class="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Error Excerpt</h3>
                 <pre
-                  class="max-h-52 overflow-auto whitespace-pre-wrap rounded-md border border-[#3d3842] bg-[#1b181d] p-2.5 font-mono text-[11px] text-zinc-300"
+                  class="max-h-52 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-2.5 font-mono text-[11px] text-zinc-300"
                 >{diag.ErrorLines.join('\n')}</pre>
               </div>
             {/if}

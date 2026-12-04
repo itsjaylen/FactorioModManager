@@ -1,5 +1,5 @@
 export type NavSection = 'instances' | 'edit' | 'portal' | 'pool' | 'config';
-export type PackTab = 'mods' | 'deps' | 'snaps' | 'settings' | 'health';
+export type PackTab = 'mods' | 'logs' | 'notes' | 'deps' | 'snaps' | 'settings' | 'health';
 export type ToastLevel = 'info' | 'success' | 'warn' | 'error';
 
 export interface JobState {
@@ -17,6 +17,7 @@ export interface PackSummary {
   ID: string;
   Name: string;
   Description: string;
+  Group?: string;
   FactorioVersion: string;
   Dir: string;
   ModsDir: string;
@@ -25,6 +26,8 @@ export interface PackSummary {
   LocalMods: number;
   HasSettings: boolean;
   SettingsSize: number;
+  HasIcon?: boolean;
+  IconUpdatedAt?: number;
   IsolatedSaves: boolean;
   IsActive: boolean;
   UpdatedAt: string;
@@ -63,6 +66,8 @@ export interface WebSettings {
   thumbnail_cache_mb: number;
   compact: boolean;
   ui_scale: number;
+  theme?: string;
+  theme_colors?: Record<string, string>;
   nix_managed: boolean;
 }
 
@@ -143,10 +148,28 @@ export interface PackManifest {
   id: string;
   name: string;
   description?: string;
+  group?: string;
+  notes?: string;
+  icon_file?: string;
   factorio_version: string;
   isolated_saves?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface PackLogInfo {
+  id: string;
+  name: string;
+  source: 'pack' | 'instance' | 'global';
+  path: string;
+  size: number;
+  mod_time: string;
+}
+
+export interface PackLogContentResponse {
+  log: PackLogInfo;
+  content: string;
+  truncated: boolean;
 }
 
 export interface ModView {
@@ -217,6 +240,8 @@ export interface SaveInfo {
 export interface PackDetailResponse {
   manifest: PackManifest;
   is_active: boolean;
+  has_icon?: boolean;
+  icon_updated_at?: number;
   mods: ModView[];
   warnings?: string[];
   health: { issues: HealthIssue[] | null };

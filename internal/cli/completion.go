@@ -306,6 +306,7 @@ var configKeyCompletions = []string{
 	"web-thumbnail-cache-mb\tSoft disk budget for cached thumbnails in MiB (default 150)",
 	"web-compact\tCompact mod list row density in Web/Desktop UI",
 	"web-ui-scale\tUI scale percentage 75-130 (default 100)",
+	"web-theme\tUI theme preset: prism, catppuccin-mocha, gruvbox, nord, tokyo-night, factorio, oled",
 	"desktop-width\tInitial desktop window width in px (default 1120)",
 	"desktop-height\tInitial desktop window height in px (default 720)",
 	"desktop-start-state\tInitial desktop state: normal, maximised, fullscreen",
@@ -343,6 +344,16 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 			return []string{"downloads", "updated", "score", "name"}, cobra.ShellCompDirectiveNoFileComp
 		case "desktop-start-state":
 			return []string{"normal", "maximised", "fullscreen"}, cobra.ShellCompDirectiveNoFileComp
+		case "web-theme":
+			return []string{
+				"prism\tWarm charcoal + green (default)",
+				"catppuccin-mocha\tCatppuccin Mocha",
+				"gruvbox\tGruvbox Dark",
+				"nord\tNord Polar Night",
+				"tokyo-night\tTokyo Night",
+				"factorio\tFactorio Industrial Amber",
+				"oled\tPure OLED Black",
+			}, cobra.ShellCompDirectiveNoFileComp
 		case "auto-backup", "auto-backup-on-activate",
 			"auto-sync-settings", "auto-sync-settings-back",
 			"default-space-age", "default-isolated-saves", "auto-resolve-deps", "auto-sync-catalog",

@@ -203,27 +203,27 @@
   ];
 </script>
 
-<div class="relative flex h-full flex-col overflow-hidden bg-[#221f24]">
+<div class="relative flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
   <!-- Single-Row Compact Toolbar -->
-  <div class="flex flex-wrap items-center gap-2 border-b border-[#3d3842] bg-[#2b272e] px-3 py-1.5">
+  <div class="flex flex-wrap items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5">
     <div class="relative min-w-[180px] flex-1 max-w-xs">
       <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
       <input
         type="search"
         bind:value={search}
         placeholder="Filter mods..."
-        class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+        class="h-7 w-full rounded-md border border-[var(--t-border)] bg-[var(--t-well)] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
       />
     </div>
 
     <!-- Segmented Filter Strip -->
-    <div class="inline-flex items-center rounded-md border border-[#443e4a] bg-[#1b181d] p-0.5">
+    <div class="inline-flex items-center rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-0.5">
       {#each filterButtons as fb}
         {@const c = counts[fb.id]}
         <button
           onclick={() => (filter = fb.id)}
           class="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition cursor-pointer {filter === fb.id
-            ? 'bg-[#3d3743] text-amber-300'
+            ? 'bg-[var(--t-hover)] text-amber-300'
             : 'text-zinc-400 hover:text-zinc-200'}"
         >
           {fb.label}
@@ -242,7 +242,7 @@
           bind:value={quickInstall}
           onkeydown={(e) => e.key === 'Enter' && handleQuickInstall()}
           placeholder="mod or mod@1.2.3"
-          class="h-7 w-36 rounded-l-md border border-r-0 border-[#443e4a] bg-[#1b181d] px-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+          class="h-7 w-36 rounded-l-md border border-r-0 border-[var(--t-border)] bg-[var(--t-well)] px-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
         />
         <button
           onclick={handleQuickInstall}
@@ -256,7 +256,7 @@
 
       <button
         onclick={() => (compactOverride = !compact)}
-        class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#443e4a] bg-[#302b35] text-zinc-400 hover:bg-[#3a3440] hover:text-zinc-100 transition cursor-pointer"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] text-zinc-400 hover:bg-[var(--t-hover)] hover:text-zinc-100 transition cursor-pointer"
         title={`Row density: ${compact ? 'Compact' : 'Cozy'} (click to toggle)`}
       >
         {#if compact}
@@ -270,7 +270,7 @@
 
   <!-- Table Column Header -->
   <div
-    class="flex h-7 shrink-0 items-center gap-2.5 border-b border-[#3d3842] bg-[#262329] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
+    class="flex h-7 shrink-0 items-center gap-2.5 border-b border-[var(--t-border)] bg-[var(--t-bg)] px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 select-none"
   >
     <button
       onclick={toggleSelectAll}
@@ -318,9 +318,9 @@
               onclick={() => store.inspectInstalled(mod)}
               onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && store.inspectInstalled(mod)}
               style={`height: ${ROW_HEIGHT}px;`}
-              class="group flex items-center gap-2.5 border-b border-[#302b34] px-3 transition-colors cursor-pointer {activeInspector
-                ? 'bg-[#37323c] shadow-[inset_2px_0_0_0_#86d156]'
-                : 'hover:bg-[#2c2830]'} {!mod.enabled ? 'opacity-50' : ''}"
+              class="group flex items-center gap-2.5 border-b border-[var(--t-divider)] px-3 transition-colors cursor-pointer {activeInspector
+                ? 'bg-[var(--t-hover)] shadow-[inset_2px_0_0_0_var(--t-accent)]'
+                : 'hover:bg-[var(--t-elevated)]'} {!mod.enabled ? 'opacity-50' : ''}"
             >
               <!-- Checkbox -->
               {#if mod.source !== 'builtin'}
@@ -347,11 +347,11 @@
                     alt=""
                     loading="lazy"
                     onerror={() => (brokenIcons = { ...brokenIcons, [mod.name]: true })}
-                    class="{compact ? 'h-5 w-5 rounded' : 'h-8 w-8 rounded'} shrink-0 border border-[#3d3842] bg-[#1b181d] object-cover"
+                    class="{compact ? 'h-5 w-5 rounded' : 'h-8 w-8 rounded'} shrink-0 border border-[var(--t-border)] bg-[var(--t-well)] object-cover"
                   />
                 {:else}
                   <div
-                    class="flex {compact ? 'h-5 w-5 text-[9px]' : 'h-8 w-8 text-[11px]'} shrink-0 items-center justify-center rounded border border-[#3d3842] bg-[#302b35] font-mono font-semibold text-zinc-500"
+                    class="flex {compact ? 'h-5 w-5 text-[9px]' : 'h-8 w-8 text-[11px]'} shrink-0 items-center justify-center rounded border border-[var(--t-border)] bg-[var(--t-elevated)] font-mono font-semibold text-zinc-500"
                   >
                     {mod.source === 'builtin' ? '⚙' : (mod.title || mod.name)[0]?.toUpperCase()}
                   </div>
@@ -443,10 +443,10 @@
   <!-- Compact Floating Bulk Action Bar -->
   {#if selectedCount > 0}
     <div
-      class="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-amber-500/40 bg-[#2e2a32]/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur"
+      class="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-amber-500/40 bg-[var(--t-elevated)]/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur"
     >
       <span class="font-mono text-[11px] font-semibold text-amber-300 tabular-nums">{selectedCount} selected</span>
-      <span class="h-3.5 w-px bg-[#4d4654]"></span>
+      <span class="h-3.5 w-px bg-[var(--t-border)]"></span>
       <button
         onclick={() => runBulk('enable')}
         class="inline-flex h-6 items-center gap-1 rounded bg-emerald-500/15 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
@@ -456,7 +456,7 @@
       </button>
       <button
         onclick={() => runBulk('disable')}
-        class="inline-flex h-6 items-center gap-1 rounded bg-[#3a3440] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[#46404d] cursor-pointer"
+        class="inline-flex h-6 items-center gap-1 rounded bg-[var(--t-hover)] px-2 text-[11px] font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
       >
         <PowerOff class="h-3 w-3" />
         Disable
@@ -470,7 +470,7 @@
       </button>
       <button
         onclick={() => runBulk('unpin')}
-        class="h-6 rounded bg-[#3a3440] px-2 text-[11px] font-medium text-zinc-300 hover:bg-[#46404d] cursor-pointer"
+        class="h-6 rounded bg-[var(--t-hover)] px-2 text-[11px] font-medium text-zinc-300 hover:bg-[var(--t-hover)] cursor-pointer"
       >
         Unpin
       </button>
@@ -483,7 +483,7 @@
       </button>
       <button
         onclick={() => (selected = {})}
-        class="ml-0.5 rounded p-1 text-zinc-400 hover:bg-[#3a3440] hover:text-zinc-100 cursor-pointer"
+        class="ml-0.5 rounded p-1 text-zinc-400 hover:bg-[var(--t-hover)] hover:text-zinc-100 cursor-pointer"
         title="Clear selection"
       >
         <X class="h-3.5 w-3.5" />

@@ -19,6 +19,7 @@
   // Snapshot / Clone / Preset forms (replaces window.prompt for WebKitGTK reliability)
   let snapLabel = $state('');
   let cloneName = $state('');
+  let groupName = $state('');
   let presetName = $state('');
   let presetDesc = $state('');
 
@@ -38,6 +39,8 @@
       snapLabel = '';
     } else if (store.modal?.type === 'clone-pack') {
       cloneName = `${store.pack?.manifest.name || 'Pack'} Copy`;
+    } else if (store.modal?.type === 'change-group') {
+      groupName = store.pack?.manifest.group || '';
     } else if (store.modal?.type === 'save-preset') {
       presetName = '';
       presetDesc = '';
@@ -122,6 +125,21 @@
     }
   }
 
+  async function submitChangeGroup() {
+    if (!store.selectedPackId) return;
+    try {
+      await api.updatePackMeta(store.selectedPackId, { group: groupName.trim() });
+      close();
+      store.notify(
+        groupName.trim() ? `Moved pack to group "${groupName.trim()}".` : 'Cleared custom group (grouped by Factorio version).',
+        'success'
+      );
+      await store.refreshAll();
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
+
   async function submitSavePreset() {
     if (!store.selectedPackId || !presetName.trim()) {
       store.notify('Preset name is required.', 'warn');
@@ -148,7 +166,7 @@
     class="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
   >
     <div
-      class="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-[#4d4654] bg-[#28242b] shadow-2xl"
+      class="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] shadow-2xl"
     >
       {#if store.modal.type === 'create-pack'}
         <div class="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
@@ -165,7 +183,7 @@
               type="text"
               bind:value={cpName}
               placeholder="e.g. Space Exploration 2.0"
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
           <div>
@@ -174,7 +192,7 @@
               id="cp-ver"
               type="text"
               bind:value={cpVer}
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 font-mono text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 font-mono text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
           <div>
@@ -184,7 +202,7 @@
               type="text"
               bind:value={cpDesc}
               placeholder="Optional notes"
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
           <label class="flex items-center gap-2 text-zinc-200 cursor-pointer">
@@ -230,13 +248,13 @@
             </p>
             <div class="space-y-2">
               {#each avail as u}
-                <details class="rounded-xl border border-zinc-800 bg-[#28242b] p-3">
+                <details class="rounded-xl border border-zinc-800 bg-[var(--t-surface)] p-3">
                   <summary class="flex cursor-pointer items-center justify-between">
                     <strong class="font-mono text-zinc-100">{u.ModName}</strong>
                     <span class="font-mono text-emerald-400">{u.CurrentVersion} → {u.LatestVersion}</span>
                   </summary>
                   {#if u.Changelog}
-                    <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-800 bg-[#1b181d] p-2.5 font-mono text-[11px] text-zinc-300">{u.Changelog}</pre>
+                    <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-800 bg-[var(--t-well)] p-2.5 font-mono text-[11px] text-zinc-300">{u.Changelog}</pre>
                   {:else}
                     <div class="mt-2 text-zinc-500">No changelog excerpt available.</div>
                   {/if}
@@ -247,7 +265,7 @@
               <h3 class="mt-4 mb-2 font-semibold text-amber-300">Pinned (Held Back)</h3>
               <div class="space-y-1.5">
                 {#each pinned as u}
-                  <div class="flex justify-between rounded-lg border border-zinc-800 bg-[#28242b] px-3 py-2 font-mono">
+                  <div class="flex justify-between rounded-lg border border-zinc-800 bg-[var(--t-surface)] px-3 py-2 font-mono">
                     <span class="text-zinc-200">{u.ModName}</span>
                     <span class="text-amber-300">{u.CurrentVersion} (latest {u.LatestVersion})</span>
                   </div>
@@ -286,7 +304,7 @@
             {#if rep.ModDiffs?.length}
               <div class="space-y-1.5">
                 {#each rep.ModDiffs as d}
-                  <div class="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#28242b] px-3 py-2">
+                  <div class="flex items-center justify-between rounded-lg border border-zinc-800 bg-[var(--t-surface)] px-3 py-2">
                     <div>
                       <strong class="font-mono text-zinc-100">{d.Name}</strong>
                       <span class="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">{d.Kind}</span>
@@ -303,7 +321,7 @@
             {#if rep.SettingDiffs?.length}
               <div class="space-y-1.5">
                 {#each rep.SettingDiffs as s}
-                  <div class="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#28242b] px-3 py-2">
+                  <div class="flex items-center justify-between rounded-lg border border-zinc-800 bg-[var(--t-surface)] px-3 py-2">
                     <div>
                       <strong class="font-mono text-zinc-100">{s.Name}</strong>
                       <span class="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">{s.Scope}</span>
@@ -333,7 +351,7 @@
         <div class="space-y-3 p-5 text-xs">
           <div>
             <label for="ns-scope" class="mb-1 block font-semibold text-zinc-300">Scope</label>
-            <select id="ns-scope" bind:value={nsScope} class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100">
+            <select id="ns-scope" bind:value={nsScope} class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100">
               <option value="startup">startup</option>
               <option value="runtime-global">runtime-global</option>
               <option value="runtime-per-user">runtime-per-user</option>
@@ -341,11 +359,11 @@
           </div>
           <div>
             <label for="ns-name" class="mb-1 block font-semibold text-zinc-300">Setting Key</label>
-            <input id="ns-name" type="text" bind:value={nsName} placeholder="e.g. aai-industry-..." class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 font-mono text-zinc-100" />
+            <input id="ns-name" type="text" bind:value={nsName} placeholder="e.g. aai-industry-..." class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 font-mono text-zinc-100" />
           </div>
           <div>
             <label for="ns-type" class="mb-1 block font-semibold text-zinc-300">Type</label>
-            <select id="ns-type" bind:value={nsType} class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100">
+            <select id="ns-type" bind:value={nsType} class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100">
               <option value="auto">auto</option>
               <option value="bool">bool</option>
               <option value="int">int</option>
@@ -355,7 +373,7 @@
           </div>
           <div>
             <label for="ns-val" class="mb-1 block font-semibold text-zinc-300">Value</label>
-            <input id="ns-val" type="text" bind:value={nsVal} placeholder="true / 42 / my-string" class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 font-mono text-zinc-100" />
+            <input id="ns-val" type="text" bind:value={nsVal} placeholder="true / 42 / my-string" class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 font-mono text-zinc-100" />
           </div>
         </div>
         <div class="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">
@@ -386,7 +404,7 @@
               bind:value={snapLabel}
               onkeydown={(e) => e.key === 'Enter' && submitCreateSnapshot()}
               placeholder="e.g. before-space-exploration-update"
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
         </div>
@@ -414,7 +432,7 @@
               type="text"
               bind:value={cloneName}
               onkeydown={(e) => e.key === 'Enter' && submitClonePack()}
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
         </div>
@@ -424,6 +442,35 @@
           </button>
           <button onclick={submitClonePack} class="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer">
             Clone Pack
+          </button>
+        </div>
+
+      {:else if store.modal.type === 'change-group'}
+        <div class="flex items-center justify-between border-b border-[var(--t-border)] px-5 py-3">
+          <h2 class="text-sm font-bold text-[var(--t-text)]">Change Instance Group</h2>
+          <button onclick={close} class="rounded p-1 text-[var(--t-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)] cursor-pointer">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="space-y-3 p-5 text-xs">
+          <div>
+            <label for="group-name" class="mb-1 block font-semibold text-[var(--t-text)]">Group Name</label>
+            <input
+              id="group-name"
+              type="text"
+              bind:value={groupName}
+              onkeydown={(e) => e.key === 'Enter' && submitChangeGroup()}
+              placeholder="e.g. Main, Testing, Co-op (blank = group by Factorio version)"
+              class="w-full rounded-[3px] border border-[var(--t-border)] bg-[var(--t-well)] px-3 py-2 text-[var(--t-text)] focus:border-[var(--t-accent)] focus:outline-none"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-[var(--t-border)] px-5 py-3">
+          <button onclick={close} class="rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-3 py-1.5 text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer">
+            Cancel
+          </button>
+          <button onclick={submitChangeGroup} class="rounded-[3px] bg-[var(--t-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--t-accent-text)] hover:brightness-110 cursor-pointer">
+            Save Group
           </button>
         </div>
 
@@ -442,7 +489,7 @@
               type="text"
               bind:value={presetName}
               placeholder="e.g. solo, coop, debug"
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
           <div>
@@ -453,7 +500,7 @@
               bind:value={presetDesc}
               onkeydown={(e) => e.key === 'Enter' && submitSavePreset()}
               placeholder="e.g. Multiplayer-safe mod toggles"
-              class="w-full rounded-lg border border-zinc-700 bg-[#1b181d] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
+              class="w-full rounded-lg border border-zinc-700 bg-[var(--t-well)] px-3 py-2 text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
         </div>

@@ -11,7 +11,7 @@
       case 'warn':
         return 'border-amber-500/35 bg-[#1f1a10] text-amber-100';
       default:
-        return 'border-[#4d4654] bg-[#302b35] text-zinc-100';
+        return 'border-[var(--t-border)] bg-[var(--t-elevated)] text-zinc-100';
     }
   }
 </script>

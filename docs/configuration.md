@@ -110,8 +110,10 @@ You can configure a default launch method in `launch_wrapper` (or override it pe
 | `cache_thumbnails` | `web-cache-thumbnails` | `true` | Cache extracted/portal mod thumbnails on disk in `<data_dir>/thumbnails/`. |
 | `show_thumbnails` | `web-show-thumbnails` | `true` | Render mod icons in Installed Mods, Discover Portal, and Inspector. |
 | `thumbnail_cache_mb` | `web-thumbnail-cache-mb` | `150` | Soft disk budget in MiB for cached thumbnails (oldest evicted first). |
-| `compact` | `web-compact` | `false` | Default to compact 46px mod rows instead of 66px cozy rows. |
+| `compact` | `web-compact` | `false` | Default to compact 34px single-line mod rows instead of 48px cozy rows. |
 | `ui_scale` | `web-ui-scale` | `100` | Default UI scale percentage (`75`–`130`; adjustable with `Ctrl +/-/0`). |
+| `theme` | `web-theme` | `"prism"` | Built-in UI theme preset: `prism`, `catppuccin-mocha`, `gruvbox`, `nord`, `tokyo-night`, `factorio`, or `oled`. |
+| `theme_colors` | *(JSON / Nix / Settings UI)* | `{}` | Optional hex color overrides (`bg`, `surface`, `well`, `elevated`, `hover`, `border`, `divider`, `text`, `muted`, `accent`, `accent_text`, `secondary`). |
 
 ---
 

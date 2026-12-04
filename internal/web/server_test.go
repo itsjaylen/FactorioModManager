@@ -400,3 +400,89 @@ func TestWebLaunchPackViaOverride(t *testing.T) {
 		t.Fatalf("unexpected override launch response: %+v", out2)
 	}
 }
+
+func TestWebPackIconsNotesLogsAndTheme(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	mf, err := mgr.CreatePack("Prism Pack", "2.1", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Custom pack icon upload, fetch, and delete
+	pngDataURL := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	recIcon := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/icon", map[string]any{"data_url": pngDataURL}, "http://127.0.0.1:4777")
+	if recIcon.Code != http.StatusOK {
+		t.Fatalf("POST icon status = %d: %s", recIcon.Code, recIcon.Body.String())
+	}
+	recGetIcon := doJSON(t, h, http.MethodGet, "/api/packs/"+mf.ID+"/icon", nil, "")
+	if recGetIcon.Code != http.StatusOK || recGetIcon.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("GET icon status = %d ct=%q", recGetIcon.Code, recGetIcon.Header().Get("Content-Type"))
+	}
+
+	// 2. Pack metadata (group + notes)
+	recMeta := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/meta", map[string]any{
+		"group": "Main",
+		"notes": "# Coop Notes\n- Use Space Age",
+	}, "http://127.0.0.1:4777")
+	if recMeta.Code != http.StatusOK {
+		t.Fatalf("POST meta status = %d: %s", recMeta.Code, recMeta.Body.String())
+	}
+	reloaded, err := mgr.LoadManifest(mf.ID)
+	if err != nil || reloaded.Group != "Main" || !strings.Contains(reloaded.Notes, "Coop Notes") {
+		t.Fatalf("unexpected reloaded meta: %+v err=%v", reloaded, err)
+	}
+
+	// 3. Per-pack separate logs created on launch + read + clear
+	fakeBin := filepath.Join(t.TempDir(), "fake-factorio")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho '0.000 Factorio test log line'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Config.FactorioBinary = fakeBin
+	mgr.Config.LaunchWrapper = "direct"
+	recLaunch := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/launch", nil, "http://127.0.0.1:4777")
+	if recLaunch.Code != http.StatusOK {
+		t.Fatalf("launch failed: %d %s", recLaunch.Code, recLaunch.Body.String())
+	}
+	recLogs := doJSON(t, h, http.MethodGet, "/api/packs/"+mf.ID+"/logs", nil, "")
+	if recLogs.Code != http.StatusOK || !strings.Contains(recLogs.Body.String(), "launch-") {
+		t.Fatalf("expected captured per-pack launch log, got %d: %s", recLogs.Code, recLogs.Body.String())
+	}
+	recRead := doJSON(t, h, http.MethodGet, "/api/packs/"+mf.ID+"/logs/content", nil, "")
+	if recRead.Code != http.StatusOK || !strings.Contains(recRead.Body.String(), "FMM Launch:") {
+		t.Fatalf("expected launch header in log content, got %d: %s", recRead.Code, recRead.Body.String())
+	}
+	recClear := doJSON(t, h, http.MethodDelete, "/api/packs/"+mf.ID+"/logs", nil, "http://127.0.0.1:4777")
+	if recClear.Code != http.StatusOK {
+		t.Fatalf("DELETE logs failed: %d %s", recClear.Code, recClear.Body.String())
+	}
+
+	// 4. Delete pack icon
+	recDelIcon := doJSON(t, h, http.MethodDelete, "/api/packs/"+mf.ID+"/icon", nil, "http://127.0.0.1:4777")
+	if recDelIcon.Code != http.StatusOK {
+		t.Fatalf("DELETE icon failed: %d %s", recDelIcon.Code, recDelIcon.Body.String())
+	}
+
+	// 5. Custom theme preset + color overrides via POST /api/config/theme (persists to mutable state.json!)
+	recTheme := doJSON(t, h, http.MethodPost, "/api/config/theme", map[string]any{
+		"theme": "catppuccin-mocha",
+		"theme_colors": map[string]string{
+			"accent": "#cba6f7",
+		},
+	}, "http://127.0.0.1:4777")
+	if recTheme.Code != http.StatusOK {
+		t.Fatalf("POST theme failed: %d %s", recTheme.Code, recTheme.Body.String())
+	}
+	if mgr.Config.Web.EffectiveTheme() != "catppuccin-mocha" || mgr.Config.Web.ThemeColors["accent"] != "#cba6f7" {
+		t.Fatalf("unexpected theme config: theme=%q colors=%v", mgr.Config.Web.Theme, mgr.Config.Web.ThemeColors)
+	}
+	// Verify state.json preserves both ActivePack and UITheme across reload
+	if err := mgr.Config.SaveActivePack(mf.ID); err != nil {
+		t.Fatal(err)
+	}
+	rawState, err := os.ReadFile(mgr.Config.StateFilePath())
+	if err != nil || !strings.Contains(string(rawState), "catppuccin-mocha") || !strings.Contains(string(rawState), mf.ID) {
+		t.Fatalf("expected state.json to preserve both theme and active_pack, got: %s (err=%v)", string(rawState), err)
+	}
+}

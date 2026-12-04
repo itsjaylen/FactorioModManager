@@ -80,8 +80,10 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `<data_di
         cache_thumbnails = true;  # cache Mod Portal images locally on disk
         show_thumbnails = true;   # render mod icons in Web & Desktop UI
         thumbnail_cache_mb = 150; # soft disk cap for cached thumbnails (MiB)
-        compact = false;          # tighter 46px rows for 440+ mod packs
+        compact = false;          # tighter 34px rows for 440+ mod packs
         ui_scale = 100;           # UI scale % (75-130)
+        theme = "prism";          # prism | catppuccin-mocha | gruvbox | nord | tokyo-night | factorio | oled
+        # theme_colors = { accent = "#cba6f7"; bg = "#1e1e2e"; }; # optional custom hex overrides
       };
 
       desktop = {

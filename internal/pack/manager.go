@@ -245,10 +245,12 @@ func (m *Manager) ListPacks() ([]PackSummary, error) {
 			hasSettings = true
 			settingsSize = st.Size()
 		}
+		iconPath, _, iconUpdated := m.PackIconPath(mf.ID)
 		packs = append(packs, PackSummary{
 			ID:              mf.ID,
 			Name:            mf.Name,
 			Description:     mf.Description,
+			Group:           mf.Group,
 			FactorioVersion: mf.FactorioVersion,
 			Dir:             m.PackDir(mf.ID),
 			ModsDir:         m.PackModsDir(mf.ID),
@@ -257,6 +259,8 @@ func (m *Manager) ListPacks() ([]PackSummary, error) {
 			LocalMods:       localCount,
 			HasSettings:     hasSettings,
 			SettingsSize:    settingsSize,
+			HasIcon:         iconPath != "",
+			IconUpdatedAt:   iconUpdated,
 			IsolatedSaves:   mf.IsolatedSaves,
 			IsActive:        m.Config.ActivePack == mf.ID,
 			UpdatedAt:       mf.UpdatedAt,
@@ -1873,13 +1877,38 @@ func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArg
 	if len(plan.ExtraEnv) > 0 {
 		cmd.Env = mergeEnv(os.Environ(), plan.ExtraEnv)
 	}
+
+	// Capture stdout/stderr into a dedicated per-pack launch log (<pack>/logs/launch-*.log).
+	logFile, _, logErr := m.createPackLaunchLog(mf.ID)
+	if logErr == nil && logFile != nil {
+		viaLabel := wrapper
+		if viaLabel == "" {
+			viaLabel = "auto"
+		}
+		_, _ = fmt.Fprintf(logFile, "=== FMM Launch: %s (%s) | %s | via=%s ===\n=== Command: %s %s ===\n\n",
+			mf.Name, mf.ID, time.Now().Format(time.RFC3339), viaLabel, plan.Program, strings.Join(plan.Args, " "))
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+	}
+
 	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			_, _ = fmt.Fprintf(logFile, "\n=== Launch failed: %v ===\n", err)
+			_ = logFile.Close()
+		}
 		return nil, err
 	}
-	// Reap the child process in the background so long-lived hosts (fmm web, fmm-desktop, TUI)
-	// never accumulate zombie processes after Factorio exits.
+	// Reap the child process in the background and finalize the per-pack launch log cleanly.
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		if logFile != nil {
+			if waitErr != nil {
+				_, _ = fmt.Fprintf(logFile, "\n=== Process exited with error: %v (%s) ===\n", waitErr, time.Now().Format(time.RFC3339))
+			} else {
+				_, _ = fmt.Fprintf(logFile, "\n=== Process exited cleanly (%s) ===\n", time.Now().Format(time.RFC3339))
+			}
+			_ = logFile.Close()
+		}
 	}()
 	return cmd, nil
 }

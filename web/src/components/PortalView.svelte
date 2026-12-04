@@ -8,14 +8,14 @@
   const categories = [
     { id: '', label: 'All' },
     { id: 'content', label: 'Content' },
-    { id: 'overhaul', label: 'Overhaul' },
     { id: 'tweaks', label: 'Tweaks' },
     { id: 'utilities', label: 'Utilities' },
-    { id: 'logistics', label: 'Logistics' },
-    { id: 'trains', label: 'Trains' },
-    { id: 'combat', label: 'Combat' },
-    { id: 'graphics', label: 'Graphics' },
-    { id: 'general', label: 'General' },
+    { id: 'overhaul', label: 'Overhaul' },
+    { id: 'mod-packs', label: 'Mod Packs' },
+    { id: 'internal', label: 'Libraries' },
+    { id: 'localizations', label: 'Localizations' },
+    { id: 'scenarios', label: 'Scenarios' },
+    { id: 'no-category', label: 'Uncategorized' },
   ];
 
   let query = $state('');
@@ -91,10 +91,10 @@
   }
 </script>
 
-<div class="flex h-full flex-col overflow-hidden bg-[#221f24]">
+<div class="flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
   <!-- Compact 2-Row Discover Header -->
-  <header class="shrink-0 border-b border-[#3d3842] bg-[#28242b]">
-    <div class="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-[#38333d] px-3 py-1.5">
+  <header class="shrink-0 border-b border-[var(--t-border)] bg-[var(--t-surface)]">
+    <div class="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-[var(--t-divider)] px-3 py-1.5">
       <div class="flex items-center gap-2">
         <h1 class="text-sm font-semibold tracking-tight text-zinc-50">Discover Mod Portal</h1>
         <span class="font-mono text-[11px] text-zinc-500 tabular-nums">
@@ -104,7 +104,7 @@
 
       <div class="flex flex-wrap items-center gap-1.5">
         <div
-          class="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#443e4a] bg-[#1b181d] px-2 text-xs"
+          class="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] px-2 text-xs"
         >
           <Package class="h-3 w-3 text-amber-400" />
           <span class="text-[11px] text-zinc-500">Target:</span>
@@ -127,7 +127,7 @@
 
         <button
           onclick={syncCatalog}
-          class="inline-flex h-7 items-center gap-1 rounded-md border border-[#47414e] bg-[#312c36] px-2.5 text-xs font-medium text-zinc-200 hover:bg-[#3d3743] cursor-pointer"
+          class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] px-2.5 text-xs font-medium text-zinc-200 hover:bg-[var(--t-hover)] cursor-pointer"
         >
           <RefreshCw class="h-3 w-3" />
           Sync Catalog
@@ -136,7 +136,7 @@
     </div>
 
     <!-- Search + Sort + Category Strip -->
-    <div class="flex flex-wrap items-center gap-2 bg-[#2b272e] px-3 py-1.5">
+    <div class="flex flex-wrap items-center gap-2 bg-[var(--t-surface)] px-3 py-1.5">
       <div class="relative min-w-[200px] flex-1 max-w-xs">
         <Search class="pointer-events-none absolute left-2.5 top-2 h-3 w-3 text-zinc-500" />
         <input
@@ -144,14 +144,14 @@
           bind:value={query}
           onkeydown={(e) => e.key === 'Enter' && searchPortal()}
           placeholder="Search Mod Portal..."
-          class="h-7 w-full rounded-md border border-[#443e4a] bg-[#1b181d] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
+          class="h-7 w-full rounded-md border border-[var(--t-border)] bg-[var(--t-well)] pl-7 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/70 focus:outline-none"
         />
       </div>
 
       <select
         bind:value={versionFilter}
         title="Filter by Factorio game version"
-        class="h-7 rounded-md border border-[#443e4a] bg-[#1b181d] px-2 font-mono text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
+        class="h-7 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] px-2 font-mono text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
       >
         <option value="pack">Pack (v{packVersion})</option>
         <option value="all">All Versions</option>
@@ -163,7 +163,7 @@
 
       <select
         bind:value={sortBy}
-        class="h-7 rounded-md border border-[#443e4a] bg-[#1b181d] px-2 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
+        class="h-7 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] px-2 text-xs text-zinc-200 focus:border-amber-500/70 focus:outline-none"
       >
         <option value="downloads">Downloads</option>
         <option value="updated">Updated</option>
@@ -178,12 +178,12 @@
         Search
       </button>
 
-      <div class="flex flex-wrap items-center gap-0.5 rounded-md border border-[#443e4a] bg-[#1b181d] p-0.5">
+      <div class="flex flex-wrap items-center gap-0.5 rounded-md border border-[var(--t-border)] bg-[var(--t-well)] p-0.5">
         {#each categories as c}
           <button
             onclick={() => (category = c.id)}
             class="h-6 rounded px-2 text-[11px] font-medium transition cursor-pointer {category === c.id
-              ? 'bg-[#3d3743] text-amber-300'
+              ? 'bg-[var(--t-hover)] text-amber-300'
               : 'text-zinc-400 hover:text-zinc-200'}"
           >
             {c.label}
@@ -214,8 +214,8 @@
             onclick={() => store.inspectPortal(mod)}
             onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && store.inspectPortal(mod)}
             class="flex gap-2.5 rounded-md border p-2.5 text-left transition cursor-pointer {isSelected
-              ? 'border-amber-500/50 bg-[#36313b]'
-              : 'border-[#3d3842] bg-[#28242b] hover:border-[#534c5b] hover:bg-[#2e2a32]'}"
+              ? 'border-amber-500/50 bg-[var(--t-hover)]'
+              : 'border-[var(--t-border)] bg-[var(--t-surface)] hover:border-[var(--t-border)] hover:bg-[var(--t-elevated)]'}"
           >
             {#if showThumbs}
               {#if thumb && !broken[mod.name]}
@@ -224,11 +224,11 @@
                   alt=""
                   loading="lazy"
                   onerror={() => (broken = { ...broken, [mod.name]: true })}
-                  class="h-11 w-11 shrink-0 rounded border border-[#3d3842] bg-[#1b181d] object-cover"
+                  class="h-11 w-11 shrink-0 rounded border border-[var(--t-border)] bg-[var(--t-well)] object-cover"
                 />
               {:else}
                 <div
-                  class="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-[#3d3842] bg-[#312c36] font-mono text-sm font-bold text-zinc-500"
+                  class="flex h-11 w-11 shrink-0 items-center justify-center rounded border border-[var(--t-border)] bg-[var(--t-elevated)] font-mono text-sm font-bold text-zinc-500"
                 >
                   {(mod.title || mod.name)[0]?.toUpperCase()}
                 </div>
@@ -249,7 +249,7 @@
                 <div class="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 tabular-nums">
                   <span>⬇ {fmtNumber(mod.downloads_count)}</span>
                   {#if mod.category}
-                    <span class="rounded bg-[#36313b] px-1 text-zinc-400">{mod.category}</span>
+                    <span class="rounded bg-[var(--t-hover)] px-1 text-zinc-400">{mod.category}</span>
                   {/if}
                 </div>
 

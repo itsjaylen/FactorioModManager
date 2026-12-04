@@ -47,6 +47,9 @@ type Manifest struct {
 	ID              string                       `json:"id"`
 	Name            string                       `json:"name"`
 	Description     string                       `json:"description,omitempty"`
+	Group           string                       `json:"group,omitempty"`
+	Notes           string                       `json:"notes,omitempty"`
+	IconFile        string                       `json:"icon_file,omitempty"`
 	FactorioVersion string                       `json:"factorio_version"`
 	IsolatedSaves   bool                         `json:"isolated_saves,omitempty"`
 	CreatedAt       time.Time                    `json:"created_at"`
@@ -93,6 +96,7 @@ type PackSummary struct {
 	ID              string
 	Name            string
 	Description     string
+	Group           string
 	FactorioVersion string
 	Dir             string
 	ModsDir         string
@@ -101,6 +105,8 @@ type PackSummary struct {
 	LocalMods       int
 	HasSettings     bool
 	SettingsSize    int64
+	HasIcon         bool
+	IconUpdatedAt   int64
 	IsolatedSaves   bool
 	IsActive        bool
 	UpdatedAt       time.Time

@@ -145,7 +145,7 @@ func main() {
 		WindowStartState: startState,
 		Frameless:        cfg.Desktop.IsFrameless(),
 		LogLevel:         logLvl,
-		BackgroundColour: &options.RGBA{R: 17, G: 19, B: 24, A: 255},
+		BackgroundColour: &options.RGBA{R: 34, G: 31, B: 36, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets:  web.StaticFS(),
 			Handler: app.handler,

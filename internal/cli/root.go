@@ -1983,8 +1983,8 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Cold Version Dedup:      %v (auto after update: %v)\n", app.cfg.Compression.IsColdDedupEnabled(), app.cfg.Compression.IsAutoColdDedup())
 			fmt.Printf("Oxipng Binary:           %s\n", oxi)
 			fmt.Printf("Web UI Addr:             %s (open browser: %v)\n", app.cfg.Web.EffectiveAddr(), app.cfg.Web.IsOpenBrowser())
-			fmt.Printf("Web Show Thumbnails:     %v (compact: %v, ui_scale: %d%%)\n",
-				app.cfg.Web.IsShowThumbnails(), app.cfg.Web.IsCompact(), app.cfg.Web.EffectiveUIScale())
+			fmt.Printf("Web Show Thumbnails:     %v (compact: %v, ui_scale: %d%%, theme: %s)\n",
+				app.cfg.Web.IsShowThumbnails(), app.cfg.Web.IsCompact(), app.cfg.Web.EffectiveUIScale(), app.cfg.Web.EffectiveTheme())
 			fmt.Printf("Web Cache Thumbnails:    %v (cap: %d MiB, dir: %s)\n",
 				app.cfg.Web.IsCacheThumbnails(), app.cfg.Web.EffectiveThumbnailCacheMB(), app.cfg.ThumbnailsDir())
 			fmt.Printf("Desktop Window:          %dx%d (%s, frameless: %v, dmabuf_off: %v, clear_wayland_hints: %v)\n",
@@ -2045,6 +2045,7 @@ Available keys:
   web-thumbnail-cache-mb   soft disk budget for cached thumbnails in MiB (default 150)
   web-compact              true/false: compact mod row density in Web/Desktop UI
   web-ui-scale             UI scale percentage 75-130 (default 100)
+  web-theme                UI theme preset (prism, catppuccin-mocha, gruvbox, nord, tokyo-night, factorio, oled)
   desktop-width            initial desktop window width in px (default 1120)
   desktop-height           initial desktop window height in px (default 720)
   desktop-start-state      normal, maximised, or fullscreen (default normal)
@@ -2280,6 +2281,8 @@ Available keys:
 					return fmt.Errorf("web-ui-scale must be between 75 and 130")
 				}
 				cfg.Web.UIScale = n
+			case "web-theme":
+				cfg.Web.Theme = strings.ToLower(strings.TrimSpace(val))
 			case "desktop-width":
 				n, err := strconv.Atoi(val)
 				if err != nil || n < 400 {

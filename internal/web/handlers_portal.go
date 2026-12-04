@@ -506,9 +506,11 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 		CacheThumbnails       *bool   `json:"cache_thumbnails"`
 		ShowThumbnails        *bool   `json:"show_thumbnails"`
 		ThumbnailCacheMB      *int    `json:"thumbnail_cache_mb"`
-		Compact               *bool   `json:"compact"`
-		UIScale               *int    `json:"ui_scale"`
-		DesktopWidth          *int    `json:"desktop_width"`
+		Compact               *bool             `json:"compact"`
+		UIScale               *int              `json:"ui_scale"`
+		Theme                 *string           `json:"theme"`
+		ThemeColors           map[string]string `json:"theme_colors"`
+		DesktopWidth          *int              `json:"desktop_width"`
 		DesktopHeight         *int    `json:"desktop_height"`
 		DesktopStartState     *string `json:"desktop_start_state"`
 		DesktopFrameless      *bool   `json:"desktop_frameless"`
@@ -559,6 +561,28 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 	if body.UIScale != nil && *body.UIScale >= 75 && *body.UIScale <= 130 {
 		s.mgr.Config.Web.UIScale = *body.UIScale
 	}
+	if body.Theme != nil {
+		t := strings.ToLower(strings.TrimSpace(*body.Theme))
+		if t == "" {
+			t = "prism"
+		}
+		s.mgr.Config.Web.Theme = t
+	}
+	if body.ThemeColors != nil {
+		cleaned := make(map[string]string, len(body.ThemeColors))
+		for k, v := range body.ThemeColors {
+			k = strings.ToLower(strings.TrimSpace(k))
+			v = strings.TrimSpace(v)
+			if k != "" && strings.HasPrefix(v, "#") && (len(v) == 4 || len(v) == 7) {
+				cleaned[k] = v
+			}
+		}
+		if len(cleaned) == 0 {
+			s.mgr.Config.Web.ThemeColors = nil
+		} else {
+			s.mgr.Config.Web.ThemeColors = cleaned
+		}
+	}
 	if body.DesktopWidth != nil && *body.DesktopWidth >= 400 {
 		s.mgr.Config.Desktop.Width = *body.DesktopWidth
 	}
@@ -595,6 +619,39 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 		"thumbnail_cache_mb": s.mgr.Config.Web.EffectiveThumbnailCacheMB(),
 		"compact":            s.mgr.Config.Web.IsCompact(),
 		"ui_scale":           s.mgr.Config.Web.EffectiveUIScale(),
+		"theme":              s.mgr.Config.Web.EffectiveTheme(),
+		"theme_colors":       s.mgr.Config.Web.ThemeColors,
+	})
+}
+
+func (s *Server) handleUpdateTheme(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Theme       string            `json:"theme"`
+		ThemeColors map[string]string `json:"theme_colors"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cleaned := make(map[string]string, len(body.ThemeColors))
+	for k, v := range body.ThemeColors {
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+		if k != "" && strings.HasPrefix(v, "#") && (len(v) == 4 || len(v) == 7) {
+			cleaned[k] = v
+		}
+	}
+	if err := s.mgr.Config.SaveUITheme(body.Theme, cleaned); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// If config.json is writable (non-Nix), keep config.json in sync too.
+	if !s.mgr.Config.IsNixManaged() {
+		_ = s.mgr.Config.Save()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"theme":        s.mgr.Config.Web.EffectiveTheme(),
+		"theme_colors": s.mgr.Config.Web.ThemeColors,
 	})
 }
 

@@ -5,6 +5,8 @@ import type {
   JobState,
   OverviewResponse,
   PackDetailResponse,
+  PackLogContentResponse,
+  PackLogInfo,
   PackManifest,
   PortalModDetailResponse,
   PortalModSummary,
@@ -72,6 +74,26 @@ export const api = {
     request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/clone`, { name }),
   setIsolatedSaves: (id: string, enabled: boolean) =>
     request<{ isolated_saves: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/isolated-saves`, { enabled }),
+  setPackIcon: (id: string, data_url: string) =>
+    request<{ has_icon: boolean; icon_updated_at: number }>('POST', `/api/packs/${encodeURIComponent(id)}/icon`, {
+      data_url,
+    }),
+  deletePackIcon: (id: string) =>
+    request<{ has_icon: boolean }>('DELETE', `/api/packs/${encodeURIComponent(id)}/icon`),
+  updatePackMeta: (id: string, payload: { group?: string; notes?: string; description?: string }) =>
+    request<{ id: string; group: string; notes: string; description: string }>(
+      'POST',
+      `/api/packs/${encodeURIComponent(id)}/meta`,
+      payload
+    ),
+  listPackLogs: (id: string) =>
+    request<{ logs: PackLogInfo[]; logs_dir: string }>('GET', `/api/packs/${encodeURIComponent(id)}/logs`),
+  readPackLog: (id: string, file?: string) => {
+    const q = file ? `?file=${encodeURIComponent(file)}` : '';
+    return request<PackLogContentResponse>('GET', `/api/packs/${encodeURIComponent(id)}/logs/content${q}`);
+  },
+  clearPackLogs: (id: string) =>
+    request<{ removed: number }>('DELETE', `/api/packs/${encodeURIComponent(id)}/logs`),
 
   fixDeps: (id: string) => request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/fix-deps`),
   checkUpdates: (id: string) =>
@@ -191,6 +213,8 @@ export const api = {
     thumbnail_cache_mb?: number;
     compact?: boolean;
     ui_scale?: number;
+    theme?: string;
+    theme_colors?: Record<string, string>;
     desktop_width?: number;
     desktop_height?: number;
     desktop_start_state?: string;
@@ -199,10 +223,21 @@ export const api = {
     clear_wayland_hints?: boolean;
     debug_inspector?: boolean;
   }) => request<Partial<WebSettings>>('POST', '/api/config/web', payload),
+  saveTheme: (theme: string, theme_colors: Record<string, string>) =>
+    request<{ theme: string; theme_colors?: Record<string, string> }>('POST', '/api/config/theme', {
+      theme,
+      theme_colors,
+    }),
 
   optimizePool: () => request<{ started: boolean }>('POST', '/api/pool/optimize'),
   prunePool: (force = false) => request<{ started: boolean }>('POST', '/api/pool/prune', { force }),
 };
+
+export function packIconUrl(packId: string | undefined | null, updatedAt?: number): string {
+  if (!packId) return '';
+  const q = updatedAt ? `?v=${updatedAt}` : '';
+  return `/api/packs/${encodeURIComponent(packId)}/icon${q}`;
+}
 
 export function thumbnailUrl(relPath: string | undefined, webCfg: WebSettings | undefined): string {
   if (!relPath || relPath === '/assets/.thumb.png') return '';

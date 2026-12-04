@@ -221,13 +221,22 @@ func (c *CompressionConfig) applyDefaults() {
 
 // WebConfig controls the optional built-in localhost Web UI (`fmm web`) and shared UI preferences.
 type WebConfig struct {
-	Addr             string `json:"addr,omitempty"`               // Default listen address (default: "127.0.0.1:4777")
-	OpenBrowser      *bool  `json:"open_browser"`                 // Auto-open browser when launching `fmm web` (default: true)
-	CacheThumbnails  *bool  `json:"cache_thumbnails"`             // Cache Mod Portal thumbnail images locally on disk (default: true)
-	ShowThumbnails   *bool  `json:"show_thumbnails"`              // Render mod thumbnail images in the UI (default: true)
-	ThumbnailCacheMB int    `json:"thumbnail_cache_mb,omitempty"` // Soft disk budget for cached thumbnails in MiB (default: 150)
-	Compact          *bool  `json:"compact"`                      // Compact mod list density (default: false)
-	UIScale          int    `json:"ui_scale,omitempty"`           // UI scale percentage 75-130 (default: 100)
+	Addr             string            `json:"addr,omitempty"`               // Default listen address (default: "127.0.0.1:4777")
+	OpenBrowser      *bool             `json:"open_browser"`                 // Auto-open browser when launching `fmm web` (default: true)
+	CacheThumbnails  *bool             `json:"cache_thumbnails"`             // Cache Mod Portal thumbnail images locally on disk (default: true)
+	ShowThumbnails   *bool             `json:"show_thumbnails"`              // Render mod thumbnail images in the UI (default: true)
+	ThumbnailCacheMB int               `json:"thumbnail_cache_mb,omitempty"` // Soft disk budget for cached thumbnails in MiB (default: 150)
+	Compact          *bool             `json:"compact"`                      // Compact mod list density (default: false)
+	UIScale          int               `json:"ui_scale,omitempty"`           // UI scale percentage 75-130 (default: 100)
+	Theme            string            `json:"theme,omitempty"`              // Built-in theme preset: "prism", "catppuccin-mocha", "gruvbox", "nord", "tokyo-night", "factorio", "oled"
+	ThemeColors      map[string]string `json:"theme_colors,omitempty"`       // Optional custom hex color overrides (bg, surface, well, hover, border, text, muted, accent, accent_text, secondary)
+}
+
+func (w *WebConfig) EffectiveTheme() string {
+	if w == nil || strings.TrimSpace(w.Theme) == "" {
+		return "prism"
+	}
+	return strings.ToLower(strings.TrimSpace(w.Theme))
 }
 
 func (w *WebConfig) EffectiveAddr() string {
@@ -298,6 +307,9 @@ func (w *WebConfig) applyDefaults() {
 	}
 	if w.UIScale <= 0 {
 		w.UIScale = 100
+	}
+	if strings.TrimSpace(w.Theme) == "" {
+		w.Theme = "prism"
 	}
 }
 
@@ -412,7 +424,9 @@ type Config struct {
 
 // RuntimeState is stored in <DataDir>/state.json separately from declarative config.json.
 type RuntimeState struct {
-	ActivePack string `json:"active_pack,omitempty"`
+	ActivePack    string            `json:"active_pack,omitempty"`
+	UITheme       string            `json:"ui_theme,omitempty"`
+	UIThemeColors map[string]string `json:"ui_theme_colors,omitempty"`
 }
 
 // Credentials holds Factorio Mod Portal authentication details.
@@ -621,9 +635,17 @@ func Load() (*Config, error) {
 	cfg.Desktop.applyDefaults()
 	cfg.Keybinds.MergeDefaults()
 
-	// Load mutable runtime state (e.g. ActivePack) from <DataDir>/state.json.
-	if st, err := cfg.loadState(); err == nil && st.ActivePack != "" {
-		cfg.ActivePack = st.ActivePack
+	// Load mutable runtime state (ActivePack, live UI theme override) from <DataDir>/state.json.
+	if st, err := cfg.loadState(); err == nil {
+		if st.ActivePack != "" {
+			cfg.ActivePack = st.ActivePack
+		}
+		if st.UITheme != "" {
+			cfg.Web.Theme = st.UITheme
+		}
+		if len(st.UIThemeColors) > 0 {
+			cfg.Web.ThemeColors = st.UIThemeColors
+		}
 	}
 
 	return cfg, nil
@@ -657,7 +679,33 @@ func (c *Config) Save() error {
 // even when ~/.config/fmm/config.json is a read-only NixOS Home Manager symlink!
 func (c *Config) SaveActivePack(packID string) error {
 	c.ActivePack = packID
-	return c.saveState(RuntimeState{ActivePack: packID})
+	st, _ := c.loadState()
+	st.ActivePack = packID
+	return c.saveState(st)
+}
+
+// SaveUITheme persists the selected Web/Desktop UI theme and optional custom color overrides
+// to mutable <DataDir>/state.json so theme changes persist across restarts and never revert
+// even when ~/.config/fmm/config.json is a read-only NixOS symlink or WebKitGTK blocks localStorage.
+func (c *Config) SaveUITheme(theme string, colors map[string]string) error {
+	t := strings.ToLower(strings.TrimSpace(theme))
+	if t == "" {
+		t = "prism"
+	}
+	c.Web.Theme = t
+	if len(colors) == 0 {
+		c.Web.ThemeColors = nil
+	} else {
+		cp := make(map[string]string, len(colors))
+		for k, v := range colors {
+			cp[k] = v
+		}
+		c.Web.ThemeColors = cp
+	}
+	st, _ := c.loadState()
+	st.UITheme = c.Web.Theme
+	st.UIThemeColors = c.Web.ThemeColors
+	return c.saveState(st)
 }
 
 // StateFilePath returns the path to mutable runtime state.json.
