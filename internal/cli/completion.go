@@ -268,6 +268,7 @@ func completePackThenSettings(cmd *cobra.Command, args []string, toComplete stri
 var configKeyCompletions = []string{
 	"factorio-data-dir\tFactorio user data directory",
 	"factorio-binary\tPath to Factorio executable",
+	"launch-wrapper\tauto, direct, steam, or custom wrapper (e.g. gamemoderun steam-run)",
 	"factorio-version\tDefault target Factorio version (e.g. 2.1)",
 	"data-dir\tFMM data directory (packs, pool, cache.db)",
 	"username\tFactorio Mod Portal username",
@@ -324,6 +325,8 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 			return nil, cobra.ShellCompDirectiveFilterDirs
 		case "factorio-binary", "compression-oxipng-path":
 			return nil, cobra.ShellCompDirectiveDefault
+		case "launch-wrapper":
+			return completeLaunchWrapper(nil, nil, toComplete)
 		case "compression-mode":
 			return completeCompressionMode(nil, nil, toComplete)
 		case "compression-level":
@@ -391,5 +394,14 @@ func completeCompressionMode(_ *cobra.Command, _ []string, _ string) ([]string, 
 		"zip\tPure-Go DEFLATE-9 repack only (byte-identical inner files)",
 		"oxipng\tRequire oxipng lossless PNG optimization + DEFLATE-9",
 		"off\tDisable archive recompression",
+	}, cobra.ShellCompDirectiveNoFileComp
+}
+
+func completeLaunchWrapper(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	return []string{
+		"auto\tAuto-detect (uses steam-run on NixOS when available; instant, no Steam popup)",
+		"steam\tLaunch through Steam (-applaunch 427520; overlay, Cloud sync & Steam Launch Options)",
+		"direct\tRun native Factorio binary directly without wrapper/container",
+		"steam-run\tExplicitly wrap with steam-run FHS environment",
 	}, cobra.ShellCompDirectiveNoFileComp
 }

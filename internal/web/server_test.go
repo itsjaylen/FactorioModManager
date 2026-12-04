@@ -351,3 +351,52 @@ func TestWebLocalModZipThumbnailExtractionAndCache(t *testing.T) {
 		t.Fatalf("second local thumb = %d cache=%q, want 200 hit", rec2.Code, rec2.Header().Get("X-FMM-Thumb-Cache"))
 	}
 }
+
+func TestWebLaunchPackViaOverride(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	mf, err := mgr.CreatePack("Launch Test", "2.0", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(t.TempDir(), "fake-factorio")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Config.FactorioBinary = fakeBin
+	mgr.Config.LaunchWrapper = "direct"
+
+	// Empty body uses configured launch_wrapper ("direct")
+	rec1 := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/launch", nil, "http://127.0.0.1:4777")
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("default launch status = %d: %s", rec1.Code, rec1.Body.String())
+	}
+	var out1 struct {
+		PID int    `json:"pid"`
+		Via string `json:"via"`
+	}
+	if err := json.Unmarshal(rec1.Body.Bytes(), &out1); err != nil {
+		t.Fatal(err)
+	}
+	if out1.PID <= 0 || out1.Via != "direct" {
+		t.Fatalf("unexpected default launch response: %+v", out1)
+	}
+
+	// Explicit via override ("direct")
+	rec2 := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/launch", map[string]any{"via": "direct"}, "http://127.0.0.1:4777")
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("via=direct launch status = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var out2 struct {
+		PID int    `json:"pid"`
+		Via string `json:"via"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &out2); err != nil {
+		t.Fatal(err)
+	}
+	if out2.PID <= 0 || out2.Via != "direct" {
+		t.Fatalf("unexpected override launch response: %+v", out2)
+	}
+}

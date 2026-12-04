@@ -41,6 +41,7 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `<data_di
 
     settings = {
       factorio_version = "2.1";
+      # launch_wrapper = "gamemoderun steam-run"; # optional: auto-uses steam-run on NixOS by default
       link_mode = "reflink";        # auto | symlink | hardlink | reflink | copy
       concurrency = 8;
       cache_ttl_hours = 24;
@@ -103,6 +104,10 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `<data_di
   };
 }
 ```
+
+### NixOS Factorio Launch Compatibility
+
+Factorio 2.1's Steam install uses a `#!/bin/bash` multi-arch shim at `bin/x64/factorio`, which fails with `no such file or directory` on NixOS if invoked directly. By default (`launch_wrapper = ""`), FMM automatically detects NixOS and wraps launches with `steam-run` (setting `SteamAppId=427520` so `--mod-directory` is preserved), falling back to `bin/x64_/factorio` / `bin/arm64/factorio` or `steam -applaunch 427520` if `steam-run` is unavailable. You can also override per launch with `fmm pack launch <pack> --via steam|direct|auto` or the **Play ▾** dropdown in the Web/Desktop UI.
 
 ### NixOS System-Wide Module
 

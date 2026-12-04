@@ -2,6 +2,7 @@
   import {
     Star,
     Play,
+    ChevronDown,
     ArrowUpCircle,
     Camera,
     Copy,
@@ -20,6 +21,27 @@
 
   const pk = $derived(store.pack);
   const mf = $derived(pk?.manifest);
+  const defaultVia = $derived((store.overview?.config?.launch_wrapper || '').trim() || 'auto');
+  let launchMenuOpen = $state(false);
+  let launchMenuEl = $state<HTMLDivElement | null>(null);
+
+  $effect(() => {
+    if (!launchMenuOpen) return;
+    const onDocClick = (ev: MouseEvent) => {
+      if (launchMenuEl && !launchMenuEl.contains(ev.target as Node)) {
+        launchMenuOpen = false;
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') launchMenuOpen = false;
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  });
   const enabledCount = $derived((pk?.mods || []).filter((m) => m.enabled).length);
   const totalMods = $derived((pk?.mods || []).length);
   const issueCount = $derived(pk?.health?.issues?.length ?? 0);
@@ -47,11 +69,13 @@
     }
   }
 
-  async function handleLaunch() {
+  async function handleLaunch(via?: string) {
     if (!mf) return;
+    launchMenuOpen = false;
     try {
-      const res = await api.launchPack(mf.id);
-      store.notify(`Launched Factorio (PID ${res.pid}).`, 'success');
+      const res = await api.launchPack(mf.id, via);
+      const viaText = res.via ? ` via ${res.via}` : '';
+      store.notify(`Launched Factorio (PID ${res.pid}${viaText}).`, 'success');
       setTimeout(() => void store.refreshOverview(), 1500);
     } catch (e) {
       store.notify((e as Error).message, 'error');
@@ -143,13 +167,68 @@
 
       <!-- Primary Pack Actions -->
       <div class="flex flex-wrap items-center gap-1.5">
-        <button
-          onclick={handleLaunch}
-          class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition cursor-pointer shadow-sm shadow-emerald-500/20"
-        >
-          <Play class="h-3.5 w-3.5 fill-current" />
-          Play
-        </button>
+        <div class="relative inline-flex" bind:this={launchMenuEl}>
+          <button
+            onclick={() => handleLaunch()}
+            class="inline-flex items-center gap-1.5 rounded-l-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition cursor-pointer shadow-sm shadow-emerald-500/20"
+            title={`Launch Factorio (${defaultVia})`}
+          >
+            <Play class="h-3.5 w-3.5 fill-current" />
+            Play
+          </button>
+          <button
+            onclick={() => (launchMenuOpen = !launchMenuOpen)}
+            aria-label="Choose launch method"
+            aria-expanded={launchMenuOpen}
+            class="inline-flex items-center rounded-r-lg border-l border-emerald-600/60 bg-emerald-500 px-1.5 py-1.5 text-zinc-950 hover:bg-emerald-400 transition cursor-pointer shadow-sm shadow-emerald-500/20"
+            title="Choose launch method (Auto, Steam, Direct)"
+          >
+            <ChevronDown class="h-3.5 w-3.5" />
+          </button>
+
+          {#if launchMenuOpen}
+            <div
+              class="absolute right-0 top-full z-40 mt-1.5 w-64 rounded-xl border border-zinc-700/90 bg-[#151922] p-1.5 shadow-xl shadow-black/50"
+            >
+              <button
+                onclick={() => handleLaunch('auto')}
+                class="flex w-full flex-col rounded-lg px-2.5 py-2 text-left hover:bg-zinc-800/90 transition cursor-pointer"
+              >
+                <div class="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-100">
+                  <span>Auto (steam-run on NixOS)</span>
+                  {#if defaultVia === 'auto'}
+                    <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">default</span>
+                  {/if}
+                </div>
+                <span class="mt-0.5 text-[11px] text-zinc-400">Instant launch with FHS libs, no Steam popup</span>
+              </button>
+              <button
+                onclick={() => handleLaunch('steam')}
+                class="flex w-full flex-col rounded-lg px-2.5 py-2 text-left hover:bg-zinc-800/90 transition cursor-pointer"
+              >
+                <div class="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-100">
+                  <span>Launch via Steam</span>
+                  {#if defaultVia === 'steam'}
+                    <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">default</span>
+                  {/if}
+                </div>
+                <span class="mt-0.5 text-[11px] text-zinc-400">Steam Overlay, Cloud sync &amp; Steam launch options</span>
+              </button>
+              <button
+                onclick={() => handleLaunch('direct')}
+                class="flex w-full flex-col rounded-lg px-2.5 py-2 text-left hover:bg-zinc-800/90 transition cursor-pointer"
+              >
+                <div class="flex items-center justify-between gap-2 text-xs font-semibold text-zinc-100">
+                  <span>Launch Direct</span>
+                  {#if defaultVia === 'direct' || defaultVia === 'none'}
+                    <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">default</span>
+                  {/if}
+                </div>
+                <span class="mt-0.5 text-[11px] text-zinc-400">Native Factorio binary directly (no wrapper)</span>
+              </button>
+            </div>
+          {/if}
+        </div>
         <button
           onclick={handleActivate}
           disabled={pk.is_active}

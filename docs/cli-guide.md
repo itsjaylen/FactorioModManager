@@ -31,6 +31,9 @@ fmm pack activate main
 
 # Or launch Factorio directly with --mod-directory (no activation needed!)
 fmm pack launch experimental
+fmm pack launch experimental --via steam                      # Launch via Steam (-applaunch 427520)
+fmm pack launch experimental --via direct                     # Launch native binary directly (no wrapper)
+fmm pack launch experimental --via auto                       # Auto-detect (uses steam-run on NixOS)
 fmm pack launch experimental -- --load-game my-save.zip
 
 # Sync an existing pack to match a save file (auto-snapshots first)

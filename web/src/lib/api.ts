@@ -62,7 +62,12 @@ export const api = {
   getPack: (id: string) => request<PackDetailResponse>('GET', `/api/packs/${encodeURIComponent(id)}`),
   deletePack: (id: string) => request<{ deleted: string }>('DELETE', `/api/packs/${encodeURIComponent(id)}`),
   activatePack: (id: string) => request<{ active_pack: string }>('POST', `/api/packs/${encodeURIComponent(id)}/activate`),
-  launchPack: (id: string) => request<{ pid: number }>('POST', `/api/packs/${encodeURIComponent(id)}/launch`),
+  launchPack: (id: string, via?: string) =>
+    request<{ pid: number; via?: string }>(
+      'POST',
+      `/api/packs/${encodeURIComponent(id)}/launch`,
+      via ? { via } : undefined
+    ),
   clonePack: (id: string, name: string) =>
     request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/clone`, { name }),
   setIsolatedSaves: (id: string, enabled: boolean) =>
@@ -177,6 +182,7 @@ export const api = {
       `/api/packs/${encodeURIComponent(id)}/thumbnails/prefetch`
     ),
   updateWebConfig: (payload: {
+    launch_wrapper?: string;
     auto_sync_catalog?: boolean;
     auto_sync_interval_hours?: number;
     cache_ttl_hours?: number;

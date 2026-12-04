@@ -499,6 +499,7 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		LaunchWrapper         *string `json:"launch_wrapper"`
 		AutoSyncCatalog       *bool   `json:"auto_sync_catalog"`
 		AutoSyncIntervalHours *int    `json:"auto_sync_interval_hours"`
 		CacheTTLHours         *int    `json:"cache_ttl_hours"`
@@ -518,6 +519,13 @@ func (s *Server) handleUpdateWebConfig(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if body.LaunchWrapper != nil {
+		w := strings.TrimSpace(*body.LaunchWrapper)
+		if strings.EqualFold(w, "auto") {
+			w = ""
+		}
+		s.mgr.Config.LaunchWrapper = w
 	}
 	if body.AutoSyncCatalog != nil {
 		v := *body.AutoSyncCatalog

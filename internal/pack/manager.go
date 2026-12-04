@@ -1834,20 +1834,21 @@ func (m *Manager) ActivatePack(packID string) (backupPath string, err error) {
 	return backupPath, nil
 }
 
-// LaunchPack starts Factorio directly with --mod-directory pointing at this pack's isolated mods/ folder.
+// LaunchPack starts Factorio with --mod-directory pointing at this pack's isolated mods/ folder.
 // If the pack has IsolatedSaves enabled, also passes --config <pack>/instance/config.ini so saves
 // are isolated per pack without ever touching ~/.factorio/saves (100% Steam Cloud-safe!).
+// Automatically handles NixOS/FHS wrapping (steam-run), Factorio 2.1's #!/bin/bash multi-arch shim,
+// Steam AppID environment variables, and custom launch_wrapper commands.
 func (m *Manager) LaunchPack(packID string, extraArgs []string) (*exec.Cmd, error) {
+	return m.LaunchPackWithWrapper(packID, "", extraArgs)
+}
+
+// LaunchPackWithWrapper launches Factorio like LaunchPack, optionally overriding the configured
+// launch_wrapper for this single launch (e.g. "auto", "steam", "direct", "steam-run", or custom).
+func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArgs []string) (*exec.Cmd, error) {
 	mf, _, err := m.LoadAndReconcile(packID)
 	if err != nil {
 		return nil, err
-	}
-	bin := m.Config.FactorioBinary
-	if bin == "" {
-		return nil, fmt.Errorf("Factorio binary not found — set factorio_binary in config")
-	}
-	if _, err := os.Stat(bin); err != nil {
-		return nil, fmt.Errorf("Factorio binary %q not accessible: %w", bin, err)
 	}
 	args := make([]string, 0, len(extraArgs)+4)
 	if mf.IsolatedSaves {
@@ -1859,10 +1860,27 @@ func (m *Manager) LaunchPack(packID string, extraArgs []string) (*exec.Cmd, erro
 	}
 	args = append(args, "--mod-directory", m.PackModsDir(mf.ID))
 	args = append(args, extraArgs...)
-	cmd := exec.Command(bin, args...)
+
+	wrapper := m.Config.LaunchWrapper
+	if strings.TrimSpace(wrapperOverride) != "" {
+		wrapper = strings.TrimSpace(wrapperOverride)
+	}
+	plan, err := ResolveLaunchPlan(m.Config.FactorioBinary, args, wrapper)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(plan.Program, plan.Args...)
+	if len(plan.ExtraEnv) > 0 {
+		cmd.Env = mergeEnv(os.Environ(), plan.ExtraEnv)
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	// Reap the child process in the background so long-lived hosts (fmm web, fmm-desktop, TUI)
+	// never accumulate zombie processes after Factorio exits.
+	go func() {
+		_ = cmd.Wait()
+	}()
 	return cmd, nil
 }
 

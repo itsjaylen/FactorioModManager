@@ -385,6 +385,7 @@ type Config struct {
 	DataDir              string            `json:"data_dir"`
 	FactorioDataDir      string            `json:"factorio_data_dir"`
 	FactorioBinary       string            `json:"factorio_binary"`
+	LaunchWrapper        string            `json:"launch_wrapper,omitempty"` // "", "auto", "direct", "steam", or custom wrapper e.g. "gamemoderun steam-run"
 	FactorioVersion      string            `json:"factorio_version"`
 	Username             string            `json:"username,omitempty"`
 	Token                string            `json:"token,omitempty"`
@@ -1076,14 +1077,24 @@ func detectFactorioBinary() string {
 			candidates = append(candidates, filepath.Join(lib, "steamapps", "common", "Factorio", "bin", "x64", "factorio.exe"))
 		}
 	default:
+		archDir := "x64_"
+		if runtime.GOARCH == "arm64" {
+			archDir = "arm64"
+		}
 		candidates = []string{
 			filepath.Join(home, ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			filepath.Join(home, ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", archDir, "factorio"),
 			filepath.Join(home, ".steam", "steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			filepath.Join(home, ".steam", "steam", "steamapps", "common", "Factorio", "bin", archDir, "factorio"),
 			filepath.Join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+			filepath.Join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam", "steamapps", "common", "Factorio", "bin", archDir, "factorio"),
 			"/usr/bin/factorio",
 		}
 		for _, lib := range detectSteamLibraryPaths(filepath.Join(home, ".local", "share", "Steam", "steamapps", "libraryfolders.vdf")) {
-			candidates = append(candidates, filepath.Join(lib, "steamapps", "common", "Factorio", "bin", "x64", "factorio"))
+			candidates = append(candidates,
+				filepath.Join(lib, "steamapps", "common", "Factorio", "bin", "x64", "factorio"),
+				filepath.Join(lib, "steamapps", "common", "Factorio", "bin", archDir, "factorio"),
+			)
 		}
 	}
 	for _, c := range candidates {

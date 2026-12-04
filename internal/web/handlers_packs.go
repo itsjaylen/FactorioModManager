@@ -72,6 +72,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"data_dir":                s.mgr.Config.DataDir,
 			"factorio_data_dir":       s.mgr.Config.FactorioDataDir,
 			"factorio_binary":         s.mgr.Config.FactorioBinary,
+			"launch_wrapper":          s.mgr.Config.LaunchWrapper,
 			"factorio_version":         s.mgr.Config.FactorioVersion,
 			"cache_ttl_hours":          s.mgr.Config.CacheTTLHours,
 			"auto_sync_catalog":        s.mgr.Config.IsAutoSyncCatalog(),
@@ -261,12 +262,26 @@ func (s *Server) handleActivatePack(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLaunchPack(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	cmd, err := s.mgr.LaunchPack(id, nil)
+	var body struct {
+		Via string `json:"via"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cmd, err := s.mgr.LaunchPackWithWrapper(id, body.Via, nil)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pid": cmd.Process.Pid})
+	via := strings.TrimSpace(body.Via)
+	if via == "" {
+		via = strings.TrimSpace(s.mgr.Config.LaunchWrapper)
+	}
+	if via == "" {
+		via = "auto"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pid": cmd.Process.Pid, "via": via})
 }
 
 func (s *Server) handleClonePack(w http.ResponseWriter, r *http.Request) {

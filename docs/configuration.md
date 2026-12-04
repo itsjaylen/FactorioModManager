@@ -44,6 +44,7 @@ fmm config reset-keybinds
 | `data_dir` | `data-dir` | OS data dir (`~/.local/share/fmm`) | Stores modpacks, `pool/`, `cache.db`, `thumbnails/`, and `state.json`. |
 | `factorio_data_dir` | `factorio-data-dir` | Auto-detected | Factorio user data directory (`mods/` and `player-data.json`). |
 | `factorio_binary` | `factorio-binary` | Auto-detected | Factorio executable used by `pack launch` and built-in DLC detection. |
+| `launch_wrapper` | `launch-wrapper` | `""` (`auto`) | Launch wrapper: `""`/`auto` (auto-uses `steam-run` on NixOS & handles Factorio 2.1's `#!/bin/bash` shim), `direct`, `steam` (`-applaunch 427520`), or custom command / env prefix (e.g. `gamemoderun steam-run`, `LD_PRELOAD=...`, `mangohud %command%`). |
 | `factorio_version` | `factorio-version` | Auto-detected (`"2.0"`) | Default target Factorio major.minor version (e.g. `"2.1"`). |
 | `username` / `token` | `username` / `token` | Read from `player-data.json` | Factorio Mod Portal credentials for downloading mods. |
 | `cache_ttl_hours` | `cache-ttl-hours` | `24` | Hours before the SQLite Mod Portal catalog cache is considered stale. |
@@ -57,6 +58,17 @@ fmm config reset-keybinds
 | `default_isolated_saves` | `default-isolated-saves` | `false` | Give new packs Steam Cloud-safe isolated `saves/` via `--config` on launch. |
 | `default_portal_sort` | `default-portal-sort` | `"downloads"` | Default Portal sort: `downloads`, `updated`, `score`, or `name`. |
 | `auto_resolve_deps` | `auto-resolve-deps` | `true` | Automatically resolve transitive dependencies on install. |
+
+### Launch Modes (`launch_wrapper` & `--via`)
+
+You can configure a default launch method in `launch_wrapper` (or override it per launch via `fmm pack launch <pack> --via <mode>` or the **Play ▾** dropdown in the Web/Desktop UI):
+
+| Mode | Command Used | Best For |
+|---|---|---|
+| `""` / `"auto"` *(default)* | On NixOS: `steam-run <factorio> --mod-directory ...` (with `SteamAppId=427520`); falls back to sibling native binary (`../x64_/factorio` / `../arm64/factorio`), `bash` on `PATH`, or `steam -applaunch 427520` | Instant launch with zero Steam popup, full FHS graphics/audio/Steam libs, and handles Factorio 2.1's `#!/bin/bash` shim automatically. |
+| `"steam"` | `steam -applaunch 427520 --mod-directory ...` | Full Steam Overlay, Steam Input, Steam Cloud sync, and Steam Library Launch Options (note: Steam may prompt to confirm custom arguments). |
+| `"direct"` / `"none"` | Native Factorio binary directly (still resolves `bin/x64_/factorio` if `/bin/bash` is missing) | Lowest overhead when host libs / `nix-ld` are configured directly. |
+| Custom string | e.g. `"gamemoderun steam-run"`, `"LD_PRELOAD=/path/libmimalloc.so"`, or `"mangohud %command% --fullscreen"` | Custom wrappers and leading `KEY=VAL` env vars (env-only values still auto-combine with `steam-run` on NixOS). |
 
 ---
 

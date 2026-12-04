@@ -319,9 +319,10 @@ func newPackCmd() *cobra.Command {
 	}
 
 	// pack launch
+	var launchVia string
 	launchCmd := &cobra.Command{
-		Use:               "launch <pack> [-- factorio-args...]",
-		Short:             "Launch Factorio directly with --mod-directory pointing at this pack",
+		Use:               "launch <pack> [--via auto|steam|direct|steam-run] [-- factorio-args...]",
+		Short:             "Launch Factorio with --mod-directory pointing at this pack",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -330,14 +331,23 @@ func newPackCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
-			c, err := app.mgr.LaunchPack(args[0], args[1:])
+			c, err := app.mgr.LaunchPackWithWrapper(args[0], launchVia, args[1:])
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Launched Factorio (PID %d) with --mod-directory %s\n", c.Process.Pid, app.mgr.PackModsDir(args[0]))
+			viaLabel := strings.TrimSpace(launchVia)
+			if viaLabel == "" {
+				viaLabel = strings.TrimSpace(app.cfg.LaunchWrapper)
+			}
+			if viaLabel == "" {
+				viaLabel = "auto"
+			}
+			fmt.Printf("Launched Factorio (PID %d, via %s) with --mod-directory %s\n", c.Process.Pid, viaLabel, app.mgr.PackModsDir(args[0]))
 			return nil
 		},
 	}
+	launchCmd.Flags().StringVar(&launchVia, "via", "", "Override launch_wrapper for this launch: auto, steam, direct, steam-run, or a custom wrapper")
+	_ = launchCmd.RegisterFlagCompletionFunc("via", completeLaunchWrapper)
 
 	// pack import-dir
 	var importDirVer string
@@ -1930,6 +1940,11 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Mod Pool Dir:            %s\n", app.cfg.PoolDir())
 			fmt.Printf("Factorio Data Dir:       %s\n", app.cfg.FactorioDataDir)
 			fmt.Printf("Factorio Binary:         %s\n", app.cfg.FactorioBinary)
+			lw := app.cfg.LaunchWrapper
+			if lw == "" {
+				lw = "auto (steam-run on NixOS when available)"
+			}
+			fmt.Printf("Launch Wrapper:          %s\n", lw)
 			fmt.Printf("Factorio Version:        %s", app.cfg.FactorioVersion)
 			if detVer != "" {
 				fmt.Printf(" (detected %s from %s)", detVer, detSrc)
@@ -1993,6 +2008,7 @@ func newConfigCmd() *cobra.Command {
 Available keys:
   factorio-data-dir        Factorio user data directory
   factorio-binary          Path to Factorio executable
+  launch-wrapper           auto, direct, steam, or custom wrapper (e.g. "gamemoderun steam-run")
   factorio-version         Default target Factorio version (e.g. 2.1)
   data-dir                 FMM data directory (packs, pool, cache.db)
   username / token         Factorio Mod Portal credentials
@@ -2059,6 +2075,12 @@ Available keys:
 				cfg.FactorioDataDir = val
 			case "factorio-binary":
 				cfg.FactorioBinary = val
+			case "launch-wrapper":
+				if strings.EqualFold(strings.TrimSpace(val), "auto") {
+					cfg.LaunchWrapper = ""
+				} else {
+					cfg.LaunchWrapper = strings.TrimSpace(val)
+				}
 			case "factorio-version":
 				cfg.FactorioVersion = val
 			case "username":

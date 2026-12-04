@@ -9,7 +9,8 @@
   const deskCfg = $derived(ov?.desktop);
   const nixManaged = $derived(!!webCfg?.nix_managed);
 
-  // Portal Auto-Sync & Cache fields
+  // Portal Auto-Sync, Launch & Cache fields
+  let launchWrapper = $state('');
   let autoSyncCatalog = $state(true);
   let autoSyncIntervalHours = $state(0);
   let cacheTTLHours = $state(24);
@@ -34,6 +35,7 @@
 
   $effect(() => {
     if (cfg) {
+      launchWrapper = cfg.launch_wrapper || '';
       autoSyncCatalog = cfg.auto_sync_catalog !== false;
       autoSyncIntervalHours = cfg.auto_sync_interval_hours || 0;
       cacheTTLHours = cfg.cache_ttl_hours || 24;
@@ -62,6 +64,7 @@
       `  desktop.enable = true;\n` +
       `  settings = {\n` +
       `    factorio_version = "${cfg?.factorio_version || '2.1'}";\n` +
+      (launchWrapper.trim() ? `    launch_wrapper = ${JSON.stringify(launchWrapper.trim())};\n` : '') +
       `    link_mode = "${cfg?.link_mode || 'reflink'}";\n` +
       `    concurrency = ${cfg?.concurrency || 8};\n` +
       `    cache_ttl_hours = ${cacheTTLHours};\n` +
@@ -92,6 +95,7 @@
   async function saveSettings() {
     try {
       await api.updateWebConfig({
+        launch_wrapper: launchWrapper.trim(),
         auto_sync_catalog: autoSyncCatalog,
         auto_sync_interval_hours: Math.max(0, Number(autoSyncIntervalHours) || 0),
         cache_ttl_hours: Math.max(1, Number(cacheTTLHours) || 24),
@@ -322,6 +326,22 @@
           </div>
           <input type="checkbox" bind:checked={deskFrameless} disabled={nixManaged} class="h-4 w-4 accent-amber-500" />
         </label>
+
+        <div class="rounded-xl border border-zinc-800 bg-[#10131a] p-3">
+          <div class="font-semibold text-zinc-100">Factorio Launch Wrapper</div>
+          <div class="text-[11px] text-zinc-400">
+            Leave blank for auto (<code class="font-mono text-zinc-300">steam-run</code> on NixOS), or set
+            <code class="font-mono text-zinc-300">direct</code>, <code class="font-mono text-zinc-300">steam</code>, or e.g.
+            <code class="font-mono text-zinc-300">gamemoderun steam-run</code>
+          </div>
+          <input
+            type="text"
+            placeholder="auto (uses steam-run on NixOS)"
+            bind:value={launchWrapper}
+            disabled={nixManaged}
+            class="mt-2 w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-2.5 py-1.5 font-mono text-zinc-100 placeholder:text-zinc-500 disabled:opacity-50"
+          />
+        </div>
       </div>
     </section>
 
@@ -393,6 +413,10 @@
         <div class="flex justify-between gap-4 py-2">
           <dt class="text-zinc-400">Factorio Binary</dt>
           <dd class="truncate font-mono text-zinc-300" title={cfg?.factorio_binary}>{cfg?.factorio_binary || 'auto'}</dd>
+        </div>
+        <div class="flex justify-between gap-4 py-2">
+          <dt class="text-zinc-400">Launch Wrapper</dt>
+          <dd class="truncate font-mono text-zinc-300" title={cfg?.launch_wrapper || 'auto'}>{cfg?.launch_wrapper || 'auto (steam-run on NixOS)'}</dd>
         </div>
       </dl>
     </section>

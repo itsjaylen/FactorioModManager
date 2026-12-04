@@ -82,6 +82,7 @@ export interface FullConfigSummary {
   data_dir: string;
   factorio_data_dir: string;
   factorio_binary: string;
+  launch_wrapper?: string;
   factorio_version: string;
   cache_ttl_hours: number;
   auto_sync_catalog: boolean;
