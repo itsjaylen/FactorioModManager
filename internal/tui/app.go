@@ -54,6 +54,7 @@ const (
 	modalPool
 	modalWhyMod
 	modalUpdatePreview
+	modalDiagnose
 	modalConfirmDeletePack
 	modalConfirmRemoveMod
 	modalHelp
@@ -218,9 +219,12 @@ type Model struct {
 
 	// Dependency "Why" & Update Preview modal state
 	whyReport        *pack.WhyModReport
+	diagnoseReport   *pack.DiagnoseReport
 	pendingUpdates   []pack.UpdateStatus
 	pendingAllStatus []pack.UpdateStatus
 	updateCursor     int
+	factorioRunning  bool
+	factorioPID      int
 
 	// Modal state
 	modal        modalKind
@@ -381,6 +385,7 @@ func (m *Model) reloadAll() {
 	m.reloadCurrentPack()
 	m.reloadCacheStats()
 	m.runPortalSearch()
+	m.factorioRunning, m.factorioPID = factorio.IsFactorioRunning()
 }
 
 func (m *Model) reloadCurrentPack() {
@@ -954,6 +959,19 @@ func (m Model) handlePacksKey(k string) (tea.Model, tea.Cmd) {
 		m.reloadCacheStats()
 		m.modal = modalPool
 		m.modalErrText = ""
+	case k == "D":
+		packID := ""
+		if m.currentMF != nil {
+			packID = m.currentMF.ID
+		}
+		rep, err := m.mgr.DiagnoseLog(packID, "")
+		if err != nil {
+			m.setStatus(statusErr, "Diagnose failed: "+err.Error())
+		} else {
+			m.diagnoseReport = rep
+			m.modal = modalDiagnose
+			m.modalErrText = ""
+		}
 	case config.MatchesKey(k, kb.ActivatePack):
 		if m.currentMF != nil && !m.busy {
 			packID, packName := m.currentMF.ID, m.currentMF.Name
@@ -1368,6 +1386,12 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case modalWhyMod:
 		if k == "q" || k == "enter" || k == "w" {
+			m.modal = modalNone
+		}
+		return m, nil
+
+	case modalDiagnose:
+		if k == "q" || k == "enter" || k == "D" {
 			m.modal = modalNone
 		}
 		return m, nil
@@ -1887,9 +1911,14 @@ func (m Model) renderHeader() string {
 		cacheStr += fmt.Sprintf(" (%s ago)", time.Since(m.cacheStats.LastCatalogSync).Round(time.Minute))
 	}
 	poolStr := fmt.Sprintf("Pool: %d zips", m.poolStats.Count)
+	runBadge := ""
+	if m.factorioRunning {
+		runBadge = " " + badgeErrorStyle.Render("⚠ FACTORIO RUNNING")
+	}
 	meta := headerMetaStyle.Render(fmt.Sprintf(" Active: %s │ %s │ %s │ %s ", activePack, poolStr, cacheStr, authStr))
-	gap := max(0, m.width-lipgloss.Width(title)-lipgloss.Width(meta))
-	return title + strings.Repeat(" ", gap) + meta
+	left := title + runBadge
+	gap := max(0, m.width-lipgloss.Width(left)-lipgloss.Width(meta))
+	return clampLine(left+strings.Repeat(" ", gap)+meta, m.width)
 }
 
 func (m Model) renderPacksPane(width, height int) string {
@@ -2618,6 +2647,50 @@ func (m Model) renderModalOverlay() string {
 		}
 		lines = append(lines, "", mutedStyle.Render("↑/↓: inspect changelogs  •  Enter/y: apply updates (auto-snapshots first)  •  Esc: cancel"))
 		body = strings.Join(lines, "\n")
+
+	case modalDiagnose:
+		if m.diagnoseReport == nil {
+			body = "No Factorio log report loaded."
+		} else {
+			r := m.diagnoseReport
+			lines := []string{
+				paneTitleStyle.Render("Factorio Crash & Startup Log Analyzer"),
+				mutedStyle.Render("Log: " + r.LogPath),
+				"",
+			}
+			if len(r.ErrorLines) == 0 && len(r.ImplicatedMods) == 0 {
+				lines = append(lines, badgeEnabledStyle.Render("✓ No mod load errors or crashes found in the latest Factorio log."))
+			} else {
+				if r.ErrorSummary != "" {
+					lines = append(lines, badgeErrorStyle.Render("Error: ")+truncate(r.ErrorSummary, 72))
+				}
+				if len(r.ImplicatedMods) > 0 {
+					lines = append(lines, "", paneTitleStyle.Render(fmt.Sprintf("Implicated Mod(s) (%d):", len(r.ImplicatedMods))))
+					for i, dm := range r.ImplicatedMods {
+						if i >= 6 {
+							lines = append(lines, mutedStyle.Render(fmt.Sprintf("  ... and %d more", len(r.ImplicatedMods)-i)))
+							break
+						}
+						rb := ""
+						if dm.CanRollback {
+							rb = " " + badgeEnabledStyle.Render("[rollback -> "+dm.RollbackVer+"]")
+						}
+						lines = append(lines, fmt.Sprintf("  • %s (%s)%s", dm.Name, dm.Version, rb))
+					}
+				}
+				if len(r.Suggestions) > 0 {
+					lines = append(lines, "", paneTitleStyle.Render("Suggested CLI Fixes:"))
+					for i, s := range r.Suggestions {
+						if i >= 5 {
+							break
+						}
+						lines = append(lines, "  "+truncate(s, 76))
+					}
+				}
+			}
+			lines = append(lines, "", mutedStyle.Render("Press Esc, D, or Enter to close."))
+			body = strings.Join(lines, "\n")
+		}
 
 	case modalConfirmDeletePack:
 		body = fmt.Sprintf("%s\n\nPermanently delete modpack %q and its isolated mods/ folder?\n(Shared portal downloads cache is preserved.)\n\n%s",

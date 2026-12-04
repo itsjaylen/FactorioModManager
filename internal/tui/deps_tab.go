@@ -377,6 +377,11 @@ func (m *Model) setToggleModStatus(modName string, enabled bool) {
 	if enabled {
 		stateStr = "enabled"
 	}
+	if m.factorioRunning {
+		m.setStatus(statusWarn, fmt.Sprintf("⚠ %s %s, BUT Factorio is running (PID %d) — close Factorio or it may overwrite mod-list.json on exit!",
+			modName, stateStr, m.factorioPID))
+		return
+	}
 	if m.currentMF != nil && m.mgr.Config.ActivePack != m.currentMF.ID {
 		m.setStatus(statusWarn, fmt.Sprintf("%s %s in %q (NOT active pack %q — press 'a' in Packs pane to activate or 'L' to launch)",
 			modName, stateStr, m.currentMF.Name, m.mgr.Config.ActivePack))
@@ -394,7 +399,7 @@ func (m *Model) setToggleModStatus(modName string, enabled bool) {
 			return
 		}
 	}
-	m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s (mod-list.json synced — close Factorio before toggling if open)", modName, stateStr))
+	m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s (mod-list.json synced)", modName, stateStr))
 }
 
 func renderDepRoleBadge(role string) string {

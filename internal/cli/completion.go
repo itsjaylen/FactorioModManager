@@ -90,6 +90,36 @@ func completePackThenTwoSnapshots(cmd *cobra.Command, args []string, toComplete 
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }
 
+func completePackThenPresets(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return completePackIDs(toComplete)
+	}
+	if len(args) > 1 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	mgr := completionManager()
+	if mgr == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	presets, err := mgr.ListPresets(args[0])
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	prefix := strings.ToLower(toComplete)
+	var out []string
+	for _, p := range presets {
+		if prefix != "" && !strings.HasPrefix(strings.ToLower(p.Name), prefix) {
+			continue
+		}
+		desc := p.Description
+		if desc == "" {
+			desc = fmt.Sprintf("%d mods", len(p.Enabled))
+		}
+		out = append(out, fmt.Sprintf("%s\t%s", p.Name, desc))
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
+}
+
 // completePackThenMods completes pack ID at args[0], then mod names inside that pack.
 // mode may be: "all", "enabled", "disabled", "non-builtin", or "rollback".
 func completePackThenMods(mode string, multi bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

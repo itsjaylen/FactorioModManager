@@ -336,6 +336,15 @@ fmm mod tree main --shared        # Most-depended-on shared libraries (e.g. flib
 fmm mod tree main --html deps.html # Self-contained offline interactive browser dependency graph!
 fmm mod tree main --dot deps.dot  # Graphviz DOT graph (`dot -Tsvg deps.dot -o deps.svg`)
 fmm mod why main flib             # Trace full dependency chains explaining why a mod is installed
+fmm mod disable main flib --cascade --with-orphans # Disable mod + dependents + newly orphaned libs
+fmm mod prune-orphans main --dry-run               # Preview or disable/remove stray library mods
+
+# Crash debugging, bisecting 400+ mod packs & lightweight toggle presets
+fmm pack diagnose main            # Analyze factorio-current.log for crashing mods & rollback fixes
+fmm pack bisect start main        # Auto-snapshot & binary-search 400+ mods (~9 launches to find culprit)
+fmm pack bisect good main         # Mark current test launch as good (or `bad`), then `bisect reset`
+fmm pack preset save main rampant # Save/switch named mod toggle presets in <1ms (zero disk duplication)
+fmm pack preset apply main rampant
 fmm pack update main --check --changelog
 fmm portal changelog flib --since 0.14.0
 
