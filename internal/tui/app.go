@@ -1008,12 +1008,8 @@ func (m Model) handleInstalledModsKey(k string) (tea.Model, tea.Cmd) {
 			if err != nil {
 				m.setStatus(statusErr, err.Error())
 			} else {
-				stateStr := "disabled"
-				if newState {
-					stateStr = "enabled"
-				}
-				m.setStatus(statusSuccess, fmt.Sprintf("%s is now %s (mod-list.json synced)", mod.Name, stateStr))
 				m.reloadAll()
+				m.setToggleModStatus(mod.Name, newState)
 			}
 		}
 	case config.MatchesKey(k, kb.AddLocal):

@@ -307,8 +307,14 @@ func (m *Manager) LoadAndReconcile(packID string) (*Manifest, []string, error) {
 	if err != nil {
 		return mf, nil, err
 	}
-	modList, _ := factorio.ReadModList(filepath.Join(modsDir, "mod-list.json"))
+	modListPath := filepath.Join(modsDir, "mod-list.json")
+	modList, _ := factorio.ReadModList(modListPath)
 	modListEnabled := modList.EnabledMap()
+
+	mfStat, mfStatErr := os.Stat(m.manifestPath(mf.ID))
+	mlStat, mlStatErr := os.Stat(modListPath)
+	// saveManifest writes mod-list.json a few ms after pack.json; >1s newer means Factorio edited it externally.
+	modListNewer := mfStatErr == nil && mlStatErr == nil && mlStat.ModTime().After(mfStat.ModTime().Add(time.Second))
 
 	changed := false
 	seen := make(map[string]bool)
@@ -419,8 +425,27 @@ func (m *Manager) LoadAndReconcile(packID string) (*Manifest, []string, error) {
 		}
 	}
 
+	// Keep pack.json and mod-list.json strictly in sync in both directions:
+	// - If Factorio edited mod-list.json externally (newer than pack.json), absorb those toggles into pack.json.
+	// - Otherwise, if mod-list.json is missing or drifted from pack.json, rewrite mod-list.json immediately.
+	modListDrift := mlStatErr != nil
+	for name, entry := range mf.Mods {
+		mlEnabled, inML := modListEnabled[name]
+		if modListNewer {
+			if inML && entry.Enabled != mlEnabled {
+				entry.Enabled = mlEnabled
+				mf.Mods[name] = entry
+				changed = true
+			}
+		} else if !inML || mlEnabled != entry.Enabled {
+			modListDrift = true
+		}
+	}
+
 	if changed {
 		_ = m.saveManifest(mf)
+	} else if modListDrift {
+		_ = factorio.WriteModList(modListPath, mf.ToFactorioModList())
 	}
 	return mf, scan.Warnings, nil
 }
@@ -444,8 +469,22 @@ func (m *Manager) saveManifest(mf *Manifest) error {
 		return err
 	}
 
+	ml := mf.ToFactorioModList()
 	// Always keep Factorio's mod-list.json in lockstep with pack.json.
-	return factorio.WriteModList(filepath.Join(m.PackModsDir(mf.ID), "mod-list.json"), mf.ToFactorioModList())
+	if err := factorio.WriteModList(filepath.Join(m.PackModsDir(mf.ID), "mod-list.json"), ml); err != nil {
+		return err
+	}
+	// In copy link-mode, also mirror mod-list.json directly into Factorio's live mods/ folder if this pack is active.
+	if m.Config.ActivePack == mf.ID && m.Config.LinkMode == "copy" {
+		if liveDir := m.Config.FactorioModsDir(); liveDir != "" {
+			if isLink, err := fsutil.IsLinkOrJunction(liveDir); err == nil && !isLink {
+				if st, serr := os.Stat(liveDir); serr == nil && st.IsDir() {
+					_ = factorio.WriteModList(filepath.Join(liveDir, "mod-list.json"), ml)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // DeletePack deletes a modpack directory permanently (leaving pooled zips intact for other packs).

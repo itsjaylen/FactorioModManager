@@ -338,4 +338,56 @@ func TestPinningChangelogDiffDepTreeAndSteamSafeIsolatedSaves(t *testing.T) {
 	if mfSynced.Mods["unused-lib"].Enabled {
 		t.Fatalf("expected unused-lib disabled after sync-save")
 	}
+
+	// 7. Two-way mod-list.json sync:
+	//    (a) If Factorio modifies mod-list.json externally (newer mtime), LoadAndReconcile absorbs it.
+	mlPath := filepath.Join(mgr.PackModsDir(mf.ID), "mod-list.json")
+	ml, err := factorio.ReadModList(mlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range ml.Mods {
+		if ml.Mods[i].Name == "flib" {
+			ml.Mods[i].Enabled = false
+		}
+	}
+	if err := factorio.WriteModList(mlPath, ml); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(5 * time.Second)
+	_ = os.Chtimes(mlPath, future, future)
+
+	mfAbsorbed, _, err := mgr.LoadAndReconcile(mf.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mfAbsorbed.Mods["flib"].Enabled {
+		t.Fatalf("expected LoadAndReconcile to absorb external mod-list.json disable")
+	}
+
+	//    (b) If mod-list.json is older/drifted vs pack.json, LoadAndReconcile rewrites mod-list.json to match pack.json.
+	if _, err := mgr.SetModsEnabled(mf.ID, []string{"flib"}, true); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate stale mod-list.json with older mtime saying flib=false.
+	for i := range ml.Mods {
+		if ml.Mods[i].Name == "flib" {
+			ml.Mods[i].Enabled = false
+		}
+	}
+	if err := factorio.WriteModList(mlPath, ml); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-10 * time.Second)
+	_ = os.Chtimes(mlPath, past, past)
+	if _, _, err := mgr.LoadAndReconcile(mf.ID); err != nil {
+		t.Fatal(err)
+	}
+	mlRepaired, err := factorio.ReadModList(mlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mlRepaired.EnabledMap()["flib"] {
+		t.Fatalf("expected LoadAndReconcile to repair drifted mod-list.json back to flib=true")
+	}
 }
