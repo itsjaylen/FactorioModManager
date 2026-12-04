@@ -17,6 +17,7 @@ A **Prism Launcher-style** external modpack manager for Factorio written in pure
 9. [External `mod-settings.dat` Config Editor](#external-mod-settingsdat-config-editor)
 10. [Export & Import (Bundles, JSON, Saves, Backups)](#export--import)
 11. [Interactive TUI Guide & Keybinds](#interactive-tui-guide--keybinds)
+12. [Optional Built-in Web UI (`fmm web`)](#optional-built-in-web-ui-fmm-web)
 
 ---
 
@@ -110,6 +111,13 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `state.js
         auto_optimize_on_ingest = false;
         cold_dedup = true;
         auto_cold_dedup = false;
+      };
+      web = {
+        addr = "127.0.0.1:4777";
+        open_browser = true;
+        cache_thumbnails = true;  # cache Mod Portal images locally on disk
+        show_thumbnails = true;   # render mod thumbnails in fmm web
+        thumbnail_cache_mb = 150; # soft disk cap for cached thumbnails (MiB)
       };
     };
     keybinds = {
@@ -610,3 +618,24 @@ Run `fmm` (or `fmm tui`) to open the Prism-style split-pane interface. All keys 
 | **4 Settings** | `Space` / `Enter` | `edit_setting` | Toggle bool or edit value in `mod-settings.dat` |
 | | `/` / `s` | `filter`, `cycle_scope` | Filter settings / Cycle scope (`all`/`startup`/`global`/`user`) |
 | | `d` / `r` | `reset_setting`, `refresh` | Reset setting to mod default / Reload `mod-settings.dat` |
+
+---
+
+## Optional Built-in Web UI (`fmm web`)
+
+Prefer a graphical browser UI without any Electron/WebView bloat? FMM embeds a self-contained localhost Web UI directly inside the single `fmm` binary:
+
+```bash
+# Start the local Web UI on http://127.0.0.1:4777 and open your browser
+fmm web
+
+# Custom port or headless mode (don't auto-open browser)
+fmm web --addr 127.0.0.1:8080 --no-open
+```
+
+Features included in `fmm web`:
+- **Live SSE progress bar** for installs, updates, CoW snapshots, portal sync, and pool optimization
+- **Interactive HTML5 Canvas dependency graph** (pan/zoom/click nodes, filter Roots/Standalone/Stray/Shared Libs, 1-click disable stray libraries)
+- **Mod Portal browser with locally cached thumbnails** (configurable via `web.cache_thumbnails`, `web.show_thumbnails`, and `web.thumbnail_cache_mb` in Nix/Home Manager or `fmm config set`), fast 440+ mod search/filter, cascade disable, version pinning & rollbacks
+- **Pre-update changelog preview**, **snapshot diff viewer**, **toggle presets**, **Steam Cloud-safe isolated saves**, **`mod-settings.dat` editor**, and **Factorio crash log analyzer**
+- **Localhost-only with Origin/CSRF protection** — zero external dependencies, stays 100% `CGO_ENABLED=0` pure Go.

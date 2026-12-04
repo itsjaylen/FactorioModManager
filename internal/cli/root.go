@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/jaylen/factorio-modpackmanager/internal/portal"
 	"github.com/jaylen/factorio-modpackmanager/internal/resolver"
 	"github.com/jaylen/factorio-modpackmanager/internal/tui"
+	"github.com/jaylen/factorio-modpackmanager/internal/web"
 )
 
 type appContext struct {
@@ -90,6 +93,7 @@ func NewRootCommand() *cobra.Command {
 
 	root.AddCommand(
 		newTUICmd(),
+		newWebCmd(),
 		newPackCmd(),
 		newModCmd(),
 		newSnapshotCmd(),
@@ -115,6 +119,47 @@ func newTUICmd() *cobra.Command {
 			return tui.Run(app.mgr)
 		},
 	}
+}
+
+func newWebCmd() *cobra.Command {
+	var addr string
+	var noOpen bool
+	var noThumbCache bool
+	cmd := &cobra.Command{
+		Use:   "web",
+		Short: "Launch the optional built-in localhost Web UI in your browser",
+		Long:  "Starts an embedded localhost HTTP server providing a graphical browser UI for managing modpacks, dependency graphs, snapshots, presets, mod-settings.dat, and the Mod Cache Pool.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+
+			listenAddr := app.cfg.Web.EffectiveAddr()
+			if cmd.Flags().Changed("addr") {
+				listenAddr = addr
+			}
+			openBrowser := app.cfg.Web.IsOpenBrowser()
+			if noOpen {
+				openBrowser = false
+			}
+			if noThumbCache {
+				f := false
+				app.cfg.Web.CacheThumbnails = &f
+			}
+
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			srv := web.NewServer(app.mgr)
+			return srv.ListenAndServe(ctx, listenAddr, openBrowser)
+		},
+	}
+	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:4777", "Local address and port to listen on (overrides web.addr in config)")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Do not automatically open the Web UI in your default browser")
+	cmd.Flags().BoolVar(&noThumbCache, "no-thumb-cache", false, "Disable local disk caching of Mod Portal thumbnails for this session")
+	return cmd
 }
 
 // --- pack commands ---
@@ -1846,26 +1891,42 @@ func newCacheCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Last Sync:         never\n")
 			}
+			th := web.NewThumbnailCache(app.cfg.ThumbnailsDir(), app.cfg.Web.EffectiveThumbnailCacheBytes()).Stats()
+			fmt.Printf("Thumbnail Cache:   %d image(s), %s (enabled: %v, cap: %d MiB, dir: %s)\n",
+				th.Count, formatBytes(th.Bytes), app.cfg.Web.IsCacheThumbnails(), app.cfg.Web.EffectiveThumbnailCacheMB(), th.Dir)
 			return nil
 		},
 	}
 
+	var clearThumbsOnly, clearAll bool
 	clearCmd := &cobra.Command{
 		Use:   "clear",
-		Short: "Clear all cached Factorio Mod Portal API metadata",
+		Short: "Clear cached Factorio Mod Portal API metadata (and optionally cached thumbnails)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
 				return err
 			}
 			defer app.Close()
-			if err := app.cache.Clear(context.Background()); err != nil {
-				return err
+			if !clearThumbsOnly {
+				if err := app.cache.Clear(context.Background()); err != nil {
+					return err
+				}
+				fmt.Println("Cleared SQLite API cache.")
 			}
-			fmt.Println("Cleared SQLite API cache.")
+			if clearThumbsOnly || clearAll {
+				tc := web.NewThumbnailCache(app.cfg.ThumbnailsDir(), app.cfg.Web.EffectiveThumbnailCacheBytes())
+				rem, freed, err := tc.Clear()
+				if err != nil {
+					return err
+				}
+				fmt.Printf("Cleared %d cached thumbnail image(s) (%s freed).\n", rem, formatBytes(freed))
+			}
 			return nil
 		},
 	}
+	clearCmd.Flags().BoolVar(&clearThumbsOnly, "thumbnails", false, "Clear only the local Web UI Mod Portal thumbnail image cache")
+	clearCmd.Flags().BoolVar(&clearAll, "all", false, "Clear both SQLite API metadata and cached Mod Portal thumbnail images")
 
 	cacheCmd.AddCommand(statsCmd, clearCmd)
 	return cacheCmd
@@ -1946,6 +2007,10 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Auto Optimize on Ingest: %v\n", app.cfg.Compression.IsAutoOptimizeOnIngest())
 			fmt.Printf("Cold Version Dedup:      %v (auto after update: %v)\n", app.cfg.Compression.IsColdDedupEnabled(), app.cfg.Compression.IsAutoColdDedup())
 			fmt.Printf("Oxipng Binary:           %s\n", oxi)
+			fmt.Printf("Web UI Addr:             %s (open browser: %v)\n", app.cfg.Web.EffectiveAddr(), app.cfg.Web.IsOpenBrowser())
+			fmt.Printf("Web Show Thumbnails:     %v\n", app.cfg.Web.IsShowThumbnails())
+			fmt.Printf("Web Cache Thumbnails:    %v (cap: %d MiB, dir: %s)\n",
+				app.cfg.Web.IsCacheThumbnails(), app.cfg.Web.EffectiveThumbnailCacheMB(), app.cfg.ThumbnailsDir())
 			fmt.Printf("Active Pack:             %s\n", app.cfg.ActivePack)
 			if creds.Username != "" {
 				fmt.Printf("Credentials:             %s (from %s)\n", creds.Username, creds.Source)
@@ -1990,6 +2055,11 @@ Available keys:
   compression-cold-dedup   true/false: file-level dedup for inactive/retained versions
   compression-auto-dedup   true/false: auto cold-dedup superseded versions after updates
   compression-oxipng-path  optional custom path to oxipng binary
+  web-addr                 default listen address for ` + "`fmm web`" + ` (default 127.0.0.1:4777)
+  web-open-browser         true/false: auto-open browser when starting ` + "`fmm web`" + `
+  web-cache-thumbnails     true/false: cache Mod Portal thumbnail images locally on disk
+  web-show-thumbnails      true/false: show Mod Portal thumbnail images in the Web UI
+  web-thumbnail-cache-mb   soft disk budget for cached thumbnails in MiB (default 150)
 `),
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeConfigSet,
@@ -2162,6 +2232,32 @@ Available keys:
 				cfg.Compression.AutoColdDedup = b
 			case "compression-oxipng-path":
 				cfg.Compression.OxipngPath = val
+			case "web-addr":
+				cfg.Web.Addr = val
+			case "web-open-browser":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.OpenBrowser = b
+			case "web-cache-thumbnails":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.CacheThumbnails = b
+			case "web-show-thumbnails":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.ShowThumbnails = b
+			case "web-thumbnail-cache-mb":
+				n, err := strconv.Atoi(val)
+				if err != nil || n <= 0 {
+					return fmt.Errorf("web-thumbnail-cache-mb must be a positive integer")
+				}
+				cfg.Web.ThumbnailCacheMB = n
 			default:
 				return fmt.Errorf("unknown config key %q (run `fmm config set --help` to list all keys)", key)
 			}

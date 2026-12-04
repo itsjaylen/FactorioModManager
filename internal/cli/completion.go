@@ -296,6 +296,11 @@ var configKeyCompletions = []string{
 	"compression-cold-dedup\tEnable file-level dedup for inactive/retained versions",
 	"compression-auto-dedup\tAuto cold-dedup superseded versions after pack updates",
 	"compression-oxipng-path\tOptional custom path to oxipng binary",
+	"web-addr\tDefault listen address for fmm web (default 127.0.0.1:4777)",
+	"web-open-browser\tAuto-open browser when starting fmm web",
+	"web-cache-thumbnails\tCache Mod Portal thumbnail images locally on disk",
+	"web-show-thumbnails\tShow Mod Portal thumbnail images in the Web UI",
+	"web-thumbnail-cache-mb\tSoft disk budget for cached thumbnails in MiB (default 150)",
 }
 
 func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -326,7 +331,8 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 			"auto-sync-settings", "auto-sync-settings-back",
 			"default-space-age", "default-isolated-saves", "auto-resolve-deps",
 			"retention-enabled", "retention-auto-snapshot", "retention-auto-prune",
-			"compression-enabled", "compression-auto-optimize", "compression-cold-dedup", "compression-auto-dedup":
+			"compression-enabled", "compression-auto-optimize", "compression-cold-dedup", "compression-auto-dedup",
+			"web-open-browser", "web-cache-thumbnails", "web-show-thumbnails":
 			return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
 		}
 	}

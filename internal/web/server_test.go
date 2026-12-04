@@ -1,0 +1,294 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jaylen/factorio-modpackmanager/internal/config"
+	"github.com/jaylen/factorio-modpackmanager/internal/pack"
+	"github.com/jaylen/factorio-modpackmanager/internal/portal"
+)
+
+func newTestServer(t *testing.T) (*Server, *pack.Manager) {
+	t.Helper()
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		DataDir:         filepath.Join(tmp, "fmm"),
+		FactorioDataDir: filepath.Join(tmp, "factorio"),
+		FactorioVersion: "2.0",
+		CacheTTLHours:   24,
+		LinkMode:        "symlink",
+		Concurrency:     4,
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FMM_CONFIG", filepath.Join(tmp, "config.json"))
+
+	cache, err := portal.OpenCache(cfg.CacheDBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+
+	svc := portal.NewService(portal.NewClient(), cache, 0)
+	mgr := pack.NewManager(cfg, svc)
+	return NewServer(mgr), mgr
+}
+
+func doJSON(t *testing.T, h http.Handler, method, path string, body any, origin string) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestWebEmbeddedUIAndCoreAPI(t *testing.T) {
+	srv, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// 1. Embedded index.html
+	rec := doJSON(t, h, http.MethodGet, "/", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "FMM Web UI") {
+		t.Fatalf("GET / missing embedded UI marker")
+	}
+
+	// 2. Overview
+	rec = doJSON(t, h, http.MethodGet, "/api/overview", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/overview status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Create pack
+	rec = doJSON(t, h, http.MethodPost, "/api/packs", map[string]any{
+		"name":             "Space Web Pack",
+		"factorio_version": "2.0",
+		"space_age":        true,
+		"isolated_saves":   true,
+	}, "http://127.0.0.1:4777")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/packs status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created pack.Manifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || !created.IsolatedSaves {
+		t.Fatalf("unexpected created pack: %+v", created)
+	}
+
+	// 4. Get pack details
+	rec = doJSON(t, h, http.MethodGet, "/api/packs/"+created.ID, nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/packs/%s status = %d: %s", created.ID, rec.Code, rec.Body.String())
+	}
+
+	// 5. Toggle a builtin mod (space-age)
+	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/mods/space-age/toggle", map[string]any{}, "http://localhost:4777")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("toggle mod status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Save and apply a toggle preset
+	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/presets", map[string]any{
+		"name":        "solo",
+		"description": "solo run",
+	}, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save preset status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/presets/solo/apply", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apply preset status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. Write and read back mod-settings.dat entry
+	rec = doJSON(t, h, http.MethodPost, "/api/packs/"+created.ID+"/settings", map[string]any{
+		"scope": "startup",
+		"name":  "test-web-setting",
+		"value": "true",
+		"type":  "bool",
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save setting status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 8. Dependency graph endpoint
+	rec = doJSON(t, h, http.MethodGet, "/api/packs/"+created.ID+"/depgraph", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("depgraph status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var graph struct {
+		Pack  string `json:"pack"`
+		Nodes []any  `json:"nodes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &graph); err != nil {
+		t.Fatal(err)
+	}
+	if graph.Pack != created.ID {
+		t.Fatalf("depgraph pack = %q, want %q", graph.Pack, created.ID)
+	}
+}
+
+func TestWebCSRFProtectionBlocksCrossOriginMutations(t *testing.T) {
+	srv, _ := newTestServer(t)
+	h := srv.Handler()
+
+	rec := doJSON(t, h, http.MethodPost, "/api/packs", map[string]any{
+		"name": "Evil Pack",
+	}, "https://evil.example")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWebThumbnailCacheSettingsAndSecurity(t *testing.T) {
+	srv, mgr := newTestServer(t)
+
+	// Minimal 1x1 PNG header+bytes so http.DetectContentType identifies image/png
+	fakePNG := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	}
+	var upstreamHits atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		if r.URL.Path != "/assets/test-mod.thumb.png" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(fakePNG)
+	}))
+	defer cdn.Close()
+	srv.SetThumbnailBaseURL(cdn.URL)
+	h := srv.Handler()
+
+	// 1. SSRF / path traversal rejected
+	for _, bad := range []string{"", "/etc/passwd", "/assets/../../etc/passwd", "https://evil.example/a.png"} {
+		rec := doJSON(t, h, http.MethodGet, "/api/portal/thumbnail?path="+bad, nil, "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bad thumbnail path %q, got %d", bad, rec.Code)
+		}
+	}
+
+	// 2. Cache enabled (default): first request is miss, second is disk hit (upstream called once!)
+	rec1 := doJSON(t, h, http.MethodGet, "/api/portal/thumbnail?path=/assets/test-mod.thumb.png", nil, "")
+	if rec1.Code != http.StatusOK || rec1.Header().Get("X-FMM-Thumb-Cache") != "miss" {
+		t.Fatalf("first fetch = %d cache=%q, want 200 miss", rec1.Code, rec1.Header().Get("X-FMM-Thumb-Cache"))
+	}
+	if !bytes.Equal(rec1.Body.Bytes(), fakePNG) {
+		t.Fatalf("unexpected PNG bytes returned")
+	}
+
+	rec2 := doJSON(t, h, http.MethodGet, "/api/portal/thumbnail?path=/assets/test-mod.thumb.png", nil, "")
+	if rec2.Code != http.StatusOK || rec2.Header().Get("X-FMM-Thumb-Cache") != "hit" {
+		t.Fatalf("second fetch = %d cache=%q, want 200 hit", rec2.Code, rec2.Header().Get("X-FMM-Thumb-Cache"))
+	}
+	if got := upstreamHits.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 upstream fetch, got %d", got)
+	}
+	if st := srv.thumbs.Stats(); st.Count != 1 {
+		t.Fatalf("expected 1 cached thumbnail file, got %d", st.Count)
+	}
+
+	// 3. Clear thumbnail cache via API
+	recClr := doJSON(t, h, http.MethodPost, "/api/thumbnails/clear", nil, "")
+	if recClr.Code != http.StatusOK {
+		t.Fatalf("clear thumbnails status = %d: %s", recClr.Code, recClr.Body.String())
+	}
+	if st := srv.thumbs.Stats(); st.Count != 0 {
+		t.Fatalf("expected 0 cached thumbnails after clear, got %d", st.Count)
+	}
+
+	// 4. Disable local disk caching (web.cache_thumbnails = false): redirects without writing to disk
+	off := false
+	mgr.Config.Web.CacheThumbnails = &off
+	recOff := doJSON(t, h, http.MethodGet, "/api/portal/thumbnail?path=/assets/test-mod.thumb.png", nil, "")
+	if recOff.Code != http.StatusFound || recOff.Header().Get("X-FMM-Thumb-Cache") != "disabled" {
+		t.Fatalf("cache disabled = %d header=%q, want 302 disabled", recOff.Code, recOff.Header().Get("X-FMM-Thumb-Cache"))
+	}
+	if st := srv.thumbs.Stats(); st.Count != 0 {
+		t.Fatalf("expected 0 cached files when cache_thumbnails=false, got %d", st.Count)
+	}
+
+	// 5. Disable showing thumbnails entirely (web.show_thumbnails = false): returns 204
+	mgr.Config.Web.ShowThumbnails = &off
+	recNoShow := doJSON(t, h, http.MethodGet, "/api/portal/thumbnail?path=/assets/test-mod.thumb.png", nil, "")
+	if recNoShow.Code != http.StatusNoContent {
+		t.Fatalf("show_thumbnails=false status = %d, want 204", recNoShow.Code)
+	}
+
+	// 6. Verify SQLite GetThumbnails resolves portal catalog thumbnails
+	if err := mgr.Portal.Cache.UpsertCatalog(context.Background(), []portal.ModSummary{
+		{Name: "cool-mod", Title: "Cool Mod", Thumbnail: "/assets/test-mod.thumb.png"},
+	}, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	gotMap := mgr.Portal.Cache.GetThumbnails(context.Background(), []string{"cool-mod"})
+	if gotMap["cool-mod"] != "/assets/test-mod.thumb.png" {
+		t.Fatalf("GetThumbnails = %#v, want /assets/test-mod.thumb.png", gotMap)
+	}
+}
+
+func TestWebCachedModDescriptionAvoidsAPICalls(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	// Seed SQLite cache directly with a full mod description (simulating an already-cached portal mod).
+	if err := mgr.Portal.Cache.PutDetail(context.Background(), &portal.ModFull{
+		ModSummary: portal.ModSummary{
+			Name:      "krastorio2",
+			Title:     "Krastorio 2",
+			Owner:     "raiguard",
+			Summary:   "Major Factorio overhaul.",
+			Thumbnail: "/assets/k2.thumb.png",
+		},
+		Description: "# Krastorio 2\nFull cached description text.",
+		Homepage:    "https://mods.factorio.com/mod/Krastorio2",
+		Tags:        []string{"overhaul", "logistics"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default fetch hits SQLite cache directly without touching the network.
+	rec := doJSON(t, h, http.MethodGet, "/api/portal/mods/krastorio2", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/portal/mods/krastorio2 = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-FMM-Detail-Cache") != "hit" {
+		t.Fatalf("expected X-FMM-Detail-Cache=hit, got %q", rec.Header().Get("X-FMM-Detail-Cache"))
+	}
+	if !strings.Contains(rec.Body.String(), "Full cached description text.") {
+		t.Fatalf("missing cached description in response: %s", rec.Body.String())
+	}
+
+	// cache_only=true returns 404 cleanly for uncached mods without making any API call.
+	recMiss := doJSON(t, h, http.MethodGet, "/api/portal/mods/not-cached-anywhere?cache_only=true", nil, "")
+	if recMiss.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for uncached cache_only lookup, got %d", recMiss.Code)
+	}
+}

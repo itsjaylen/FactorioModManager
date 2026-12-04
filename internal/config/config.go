@@ -219,26 +219,84 @@ func (c *CompressionConfig) applyDefaults() {
 	}
 }
 
+// WebConfig controls the optional built-in localhost Web UI (`fmm web`) and its local thumbnail image cache.
+type WebConfig struct {
+	Addr             string `json:"addr,omitempty"`               // Default listen address (default: "127.0.0.1:4777")
+	OpenBrowser      *bool  `json:"open_browser"`                 // Auto-open browser when launching `fmm web` (default: true)
+	CacheThumbnails  *bool  `json:"cache_thumbnails"`             // Cache Mod Portal thumbnail images locally on disk (default: true)
+	ShowThumbnails   *bool  `json:"show_thumbnails"`              // Render mod thumbnail images in the Web UI (default: true)
+	ThumbnailCacheMB int    `json:"thumbnail_cache_mb,omitempty"` // Soft disk budget for cached thumbnails in MiB (default: 150)
+}
+
+func (w *WebConfig) EffectiveAddr() string {
+	if w == nil || strings.TrimSpace(w.Addr) == "" {
+		return "127.0.0.1:4777"
+	}
+	return strings.TrimSpace(w.Addr)
+}
+
+func (w *WebConfig) IsOpenBrowser() bool {
+	return w == nil || w.OpenBrowser == nil || *w.OpenBrowser
+}
+
+func (w *WebConfig) IsCacheThumbnails() bool {
+	return w == nil || w.CacheThumbnails == nil || *w.CacheThumbnails
+}
+
+func (w *WebConfig) IsShowThumbnails() bool {
+	return w == nil || w.ShowThumbnails == nil || *w.ShowThumbnails
+}
+
+func (w *WebConfig) EffectiveThumbnailCacheMB() int {
+	if w == nil || w.ThumbnailCacheMB <= 0 {
+		return 150
+	}
+	return w.ThumbnailCacheMB
+}
+
+func (w *WebConfig) EffectiveThumbnailCacheBytes() int64 {
+	return int64(w.EffectiveThumbnailCacheMB()) * 1024 * 1024
+}
+
+func (w *WebConfig) applyDefaults() {
+	if strings.TrimSpace(w.Addr) == "" {
+		w.Addr = "127.0.0.1:4777"
+	}
+	if w.OpenBrowser == nil {
+		w.OpenBrowser = boolPtr(true)
+	}
+	if w.CacheThumbnails == nil {
+		w.CacheThumbnails = boolPtr(true)
+	}
+	if w.ShowThumbnails == nil {
+		w.ShowThumbnails = boolPtr(true)
+	}
+	if w.ThumbnailCacheMB <= 0 {
+		w.ThumbnailCacheMB = 150
+	}
+}
+
 // Config holds declarative user and application configuration for FMM (~/.config/fmm/config.json).
 // Works seamlessly both as a normal editable file and as a read-only NixOS Home Manager symlink!
 type Config struct {
-	DataDir              string          `json:"data_dir"`
-	FactorioDataDir      string          `json:"factorio_data_dir"`
-	FactorioBinary       string          `json:"factorio_binary"`
-	FactorioVersion      string          `json:"factorio_version"`
-	Username             string          `json:"username,omitempty"`
-	Token                string          `json:"token,omitempty"`
-	CacheTTLHours        int             `json:"cache_ttl_hours"`
-	LinkMode             string          `json:"link_mode"` // "auto", "symlink", "hardlink", "reflink", "copy"
-	Concurrency          int             `json:"concurrency"`
-	AutoBackupOnActivate *bool           `json:"auto_backup_on_activate"`
-	AutoSyncSettingsBack *bool           `json:"auto_sync_settings_back"`
+	DataDir              string            `json:"data_dir"`
+	FactorioDataDir      string            `json:"factorio_data_dir"`
+	FactorioBinary       string            `json:"factorio_binary"`
+	FactorioVersion      string            `json:"factorio_version"`
+	Username             string            `json:"username,omitempty"`
+	Token                string            `json:"token,omitempty"`
+	CacheTTLHours        int               `json:"cache_ttl_hours"`
+	LinkMode             string            `json:"link_mode"` // "auto", "symlink", "hardlink", "reflink", "copy"
+	Concurrency          int               `json:"concurrency"`
+	AutoBackupOnActivate *bool             `json:"auto_backup_on_activate"`
+	AutoSyncSettingsBack *bool             `json:"auto_sync_settings_back"`
 	DefaultSpaceAge      *bool             `json:"default_space_age"`
 	DefaultIsolatedSaves *bool             `json:"default_isolated_saves"` // Give new packs isolated saves (Steam Cloud-safe via --config, default: false)
 	DefaultPortalSort    string            `json:"default_portal_sort"`    // "downloads", "updated", "score", "name"
 	AutoResolveDeps      *bool             `json:"auto_resolve_deps"`
 	Retention            RetentionConfig   `json:"retention"`
 	Compression          CompressionConfig `json:"compression"`
+	Web                  WebConfig         `json:"web"`
 	Keybinds             KeybindsConfig    `json:"keybinds"`
 
 	// Runtime state (persisted in <DataDir>/state.json so read-only Nix configs never fail on activate!).
@@ -356,6 +414,7 @@ func Default() (*Config, error) {
 	}
 	cfg.Retention.applyDefaults()
 	cfg.Compression.applyDefaults()
+	cfg.Web.applyDefaults()
 	return cfg, nil
 }
 
@@ -431,6 +490,7 @@ func Load() (*Config, error) {
 	}
 	cfg.Retention.applyDefaults()
 	cfg.Compression.applyDefaults()
+	cfg.Web.applyDefaults()
 	cfg.Keybinds.MergeDefaults()
 
 	// Load mutable runtime state (e.g. ActivePack) from <DataDir>/state.json.
@@ -514,6 +574,15 @@ func isReadOnlyNixLink(path string) bool {
 	return strings.HasPrefix(target, "/nix/store/")
 }
 
+// IsNixManaged reports whether config.json is a read-only symlink into /nix/store.
+func (c *Config) IsNixManaged() bool {
+	path, err := ConfigFilePath()
+	if err != nil {
+		return false
+	}
+	return isReadOnlyNixLink(path)
+}
+
 // EnsureDirs creates the application data directories.
 func (c *Config) EnsureDirs() error {
 	dirs := []string{
@@ -543,6 +612,11 @@ func (c *Config) PoolDir() string {
 // DownloadsDir returns the legacy/secondary download cache directory.
 func (c *Config) DownloadsDir() string {
 	return filepath.Join(c.DataDir, "downloads")
+}
+
+// ThumbnailsDir returns the local disk cache directory for Mod Portal thumbnail images.
+func (c *Config) ThumbnailsDir() string {
+	return filepath.Join(c.DataDir, "thumbnails")
 }
 
 // CacheDBPath returns the path to the SQLite API cache database.

@@ -119,6 +119,13 @@
       #         cold_dedup = true;
       #         auto_cold_dedup = false;
       #       };
+      #       web = {
+      #         addr = "127.0.0.1:4777";
+      #         open_browser = true;
+      #         cache_thumbnails = true; # cache Mod Portal images locally in ~/.local/share/fmm/thumbnails
+      #         show_thumbnails = true;
+      #         thumbnail_cache_mb = 150;
+      #       };
       #     };
       #     keybinds = {
       #       quit = [ "q" "ctrl+c" ];
