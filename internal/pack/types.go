@@ -53,6 +53,7 @@ type Manifest struct {
 	UpdatedAt       time.Time                    `json:"updated_at"`
 	Mods            map[string]ModEntry          `json:"mods"`
 	History         map[string][]ModHistoryEntry `json:"history,omitempty"`
+	Presets         map[string]ModPreset         `json:"presets,omitempty"`
 }
 
 // Snapshot captures a point-in-time state of an entire modpack (manifest, mod-list.json,

@@ -302,6 +302,7 @@ func newPackCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
+			warnIfFactorioRunning()
 			backup, err := app.mgr.ActivatePack(args[0])
 			if err != nil {
 				return err
@@ -709,6 +710,7 @@ func newPackCmd() *cobra.Command {
 		createCmd, listCmd, infoCmd, cloneCmd, deleteCmd, setVersionCmd, copySettingsCmd,
 		activateCmd, launchCmd, importDirCmd, importCmd, exportCmd,
 		checkCmd, fixDepsCmd, updateCmd, diffCmd, syncSaveCmd, setIsolatedSavesCmd, savesCmd,
+		newDiagnoseCmd(), newBisectCmd(), newPresetCmd(),
 	)
 	return packCmd
 }
@@ -931,6 +933,7 @@ func newModCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
+			warnIfFactorioRunning()
 			if _, err := app.mgr.SetModsEnabled(args[0], args[1:], true); err != nil {
 				return err
 			}
@@ -939,9 +942,10 @@ func newModCmd() *cobra.Command {
 		},
 	}
 
+	var disableCascade, disableWithOrphans bool
 	disableCmd := &cobra.Command{
 		Use:               "disable <pack> <mod...>",
-		Short:             "Disable one or more mods in a modpack",
+		Short:             "Disable one or more mods in a modpack (pass --cascade to also disable dependent mods)",
 		Args:              cobra.MinimumNArgs(2),
 		ValidArgsFunction: completePackThenMods("enabled", true),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -950,6 +954,21 @@ func newModCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
+			warnIfFactorioRunning()
+			if disableCascade || disableWithOrphans {
+				res, err := app.mgr.DisableModsCascade(args[0], args[1:], disableWithOrphans)
+				if err != nil {
+					return err
+				}
+				fmt.Printf("Disabled %s in pack %q.\n", strings.Join(res.Requested, ", "), args[0])
+				if len(res.CascadeDependents) > 0 {
+					fmt.Printf("  Cascade-disabled %d dependent mod(s): %s\n", len(res.CascadeDependents), strings.Join(res.CascadeDependents, ", "))
+				}
+				if len(res.OrphanedLibs) > 0 {
+					fmt.Printf("  Disabled %d newly orphaned library mod(s): %s\n", len(res.OrphanedLibs), strings.Join(res.OrphanedLibs, ", "))
+				}
+				return nil
+			}
 			if _, err := app.mgr.SetModsEnabled(args[0], args[1:], false); err != nil {
 				return err
 			}
@@ -957,6 +976,8 @@ func newModCmd() *cobra.Command {
 			return nil
 		},
 	}
+	disableCmd.Flags().BoolVar(&disableCascade, "cascade", false, "Also disable all enabled mods that transitively depend on the target mod(s)")
+	disableCmd.Flags().BoolVar(&disableWithOrphans, "with-orphans", false, "Also disable library/graphics mods that become unused orphans")
 
 	toggleCmd := &cobra.Command{
 		Use:               "toggle <pack> <mod>",
@@ -969,6 +990,7 @@ func newModCmd() *cobra.Command {
 				return err
 			}
 			defer app.Close()
+			warnIfFactorioRunning()
 			enabled, err := app.mgr.ToggleMod(args[0], args[1])
 			if err != nil {
 				return err
@@ -1271,7 +1293,7 @@ func newModCmd() *cobra.Command {
 	treeCmd.Flags().StringVar(&treeDotOut, "dot", "", "Export Graphviz DOT graph to file (or '-' for stdout)")
 	treeCmd.Flags().StringVar(&treeHTMLOut, "html", "", "Export self-contained interactive browser HTML dependency explorer")
 
-	modCmd.AddCommand(listCmd, enableCmd, disableCmd, toggleCmd, installCmd, addLocalCmd, removeCmd, historyCmd, rollbackCmd, pinCmd, unpinCmd, treeCmd)
+	modCmd.AddCommand(listCmd, enableCmd, disableCmd, toggleCmd, installCmd, addLocalCmd, removeCmd, historyCmd, rollbackCmd, pinCmd, unpinCmd, treeCmd, newPruneOrphansCmd())
 	return modCmd
 }
 
