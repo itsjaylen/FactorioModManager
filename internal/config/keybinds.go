@@ -21,6 +21,7 @@ type KeybindsConfig struct {
 	TabPortal    []string `json:"tab_portal,omitempty"`
 	TabHealth    []string `json:"tab_health,omitempty"`
 	TabSettings  []string `json:"tab_settings,omitempty"`
+	TabDeps      []string `json:"tab_deps,omitempty"`
 
 	// Navigation & Filter
 	Up     []string `json:"up,omitempty"`
@@ -74,6 +75,7 @@ func DefaultKeybinds() KeybindsConfig {
 		TabPortal:    []string{"2"},
 		TabHealth:    []string{"3"},
 		TabSettings:  []string{"4"},
+		TabDeps:      []string{"5"},
 
 		Up:     []string{"k", "up"},
 		Down:   []string{"j", "down"},
@@ -128,6 +130,7 @@ func (k *KeybindsConfig) MergeDefaults() {
 	fill(&k.TabPortal, def.TabPortal)
 	fill(&k.TabHealth, def.TabHealth)
 	fill(&k.TabSettings, def.TabSettings)
+	fill(&k.TabDeps, def.TabDeps)
 
 	fill(&k.Up, def.Up)
 	fill(&k.Down, def.Down)
@@ -213,6 +216,7 @@ func (k *KeybindsConfig) fieldMap() map[string]*[]string {
 		"tab_portal":    &k.TabPortal,
 		"tab_health":    &k.TabHealth,
 		"tab_settings":  &k.TabSettings,
+		"tab_deps":      &k.TabDeps,
 		"up":            &k.Up,
 		"down":          &k.Down,
 		"left":          &k.Left,

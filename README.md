@@ -283,7 +283,7 @@ Or edit `config.json` directly — you only need to include the fields/keybinds 
 #### TUI Keybind Actions (`settings.keybinds.*` / `programs.fmm.keybinds.*`)
 
 Each action accepts an array of key strings (e.g. `["q", "ctrl+c"]`, `[" ", "enter"]`; `"space"` is accepted as an alias for `" "`):
-- **Global**: `quit` (`q`, `ctrl+c`), `help` (`?`), `switch_pane` (`tab`), `tab_prev` (`[`), `tab_next` (`]`), `tab_installed` (`1`), `tab_portal` (`2`), `tab_health` (`3`), `tab_settings` (`4`)
+- **Global**: `quit` (`q`, `ctrl+c`), `help` (`?`), `switch_pane` (`tab`), `tab_prev` (`[`), `tab_next` (`]`), `tab_installed` (`1`), `tab_portal` (`2`), `tab_health` (`3`), `tab_settings` (`4`), `tab_deps` (`5`)
 - **Navigation**: `up` (`k`, `up`), `down` (`j`, `down`), `left` (`h`, `left`), `right` (`l`, `right`), `filter` (`/`)
 - **Packs Pane**: `new_pack` (`n`), `clone_pack` (`c`), `import` (`i`), `export` (`e`), `activate_pack` (`a`), `launch_pack` (`L`), `delete_pack` (`d`, `x`), `snapshot_pack` (`s`), `pool_manager` (`P`), `refresh` (`r`)
 - **Installed Mods Tab**: `toggle_mod` (` `, `enter`), `pin_mod` (`p`), `why_mod` (`w`), `add_local` (`a`), `update_mods` (`u`), `fix_deps` (`f`), `rollback_mod` (`b`), `remove_mod` (`d`, `x`)
@@ -328,7 +328,13 @@ fmm pack sync-save main ~/Downloads/coop-factory.zip --exact --pin
 fmm mod install main flib@0.14.0
 fmm mod pin main flib
 fmm mod unpin main flib
-fmm mod tree main                 # Dependency tree + unused library/graphics orphan hints
+fmm mod tree main                 # Smart summary for large (400-mod) packs; compact tree for small packs
+fmm mod tree main --orphans       # Suspected stray/unused library or graphics mods nothing requires
+fmm mod tree main --standalone    # Standalone mods (0 non-builtin deps & 0 dependents)
+fmm mod tree main --roots         # Top-level mods nothing depends on
+fmm mod tree main --shared        # Most-depended-on shared libraries (e.g. flib ↑42)
+fmm mod tree main --html deps.html # Self-contained offline interactive browser dependency graph!
+fmm mod tree main --dot deps.dot  # Graphviz DOT graph (`dot -Tsvg deps.dot -o deps.svg`)
 fmm mod why main flib             # Trace full dependency chains explaining why a mod is installed
 fmm pack update main --check --changelog
 fmm portal changelog flib --since 0.14.0

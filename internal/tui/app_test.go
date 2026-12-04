@@ -109,4 +109,44 @@ func TestPortalTabWithManyInstalledModsNeverOverflowsOrHidesSearchBar(t *testing
 			t.Fatalf("busy view at %dx%d missing progress percentage/counts!\n%s", sz[0], sz[1], view)
 		}
 	}
+
+	// Verify 5 Deps interactive explorer handles 400 mods cleanly without overflowing.
+	for i := 0; i < 400; i++ {
+		name := fmt.Sprintf("pack-mod-%03d", i)
+		deps := []string{"base >= 2.1"}
+		if i > 0 && i%3 == 0 {
+			deps = append(deps, "pack-mod-000 >= 1.0.0")
+		}
+		mf.Mods[name] = pack.ModEntry{
+			Name:         name,
+			Title:        fmt.Sprintf("Mod %03d", i),
+			Version:      "1.0.0",
+			Enabled:      true,
+			Source:       pack.SourcePortal,
+			Dependencies: deps,
+		}
+	}
+	m.busy = false
+	m.tab = tabDeps
+	m.reloadDepTree()
+	for _, sz := range [][2]int{{80, 24}, {110, 34}} {
+		m.width = sz[0]
+		m.height = sz[1]
+		view := m.View()
+		lineCount := strings.Count(view, "\n") + 1
+		if lineCount > sz[1] {
+			t.Fatalf("deps tab at %dx%d overflowed vertically: got %d lines (max %d)", sz[0], sz[1], lineCount, sz[1])
+		}
+		if !strings.Contains(view, "5 Deps") {
+			t.Fatalf("deps tab at %dx%d missing '5 Deps' header", sz[0], sz[1])
+		}
+	}
+	// Test drill-down into pack-mod-000 (which has ~133 dependents).
+	m.focusDepMod("pack-mod-000", false)
+	m.width = 110
+	m.height = 34
+	drillView := m.View()
+	if strings.Count(drillView, "\n")+1 > 34 || !strings.Contains(drillView, "Explorer:") {
+		t.Fatalf("deps drill-down view invalid:\n%s", drillView)
+	}
 }

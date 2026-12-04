@@ -1185,10 +1185,13 @@ func newModCmd() *cobra.Command {
 		},
 	}
 
+	var treeOrphans, treeStandalone, treeRoots, treeShared, treeSummary, treeNoOptional bool
+	var treeDepth int
+	var treeDotOut, treeHTMLOut string
 	treeCmd := &cobra.Command{
 		Use:               "tree <pack> [mod]",
 		Aliases:           []string{"why", "deps"},
-		Short:             "Show mod dependency tree & unused libraries, or explain why a specific mod is installed",
+		Short:             "Explore mod dependencies: --orphans, --standalone, --roots, --shared, --html interactive graph, --dot, or single-mod why",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completePackThenMods("all", false),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1209,10 +1212,64 @@ func newModCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printDepTree(tree)
+			includeOpt := !treeNoOptional
+
+			if treeHTMLOut != "" {
+				doc := pack.ExportDepGraphHTML(tree, includeOpt)
+				if err := os.WriteFile(treeHTMLOut, []byte(doc), 0o644); err != nil {
+					return err
+				}
+				fmt.Printf("Wrote interactive dependency graph explorer (%d mods) -> %s\n", len(tree.EnabledMods), treeHTMLOut)
+				fmt.Printf("Open %s in your browser to search, filter (Roots/Standalone/Stray/Shared), and click nodes.\n", treeHTMLOut)
+				return nil
+			}
+			if treeDotOut != "" {
+				dot := pack.ExportDepGraphDOT(tree, includeOpt)
+				if treeDotOut == "-" {
+					fmt.Print(dot)
+					return nil
+				}
+				if err := os.WriteFile(treeDotOut, []byte(dot), 0o644); err != nil {
+					return err
+				}
+				fmt.Printf("Wrote Graphviz DOT graph (%d mods) -> %s (render with: dot -Tsvg %s -o deps.svg)\n", len(tree.EnabledMods), treeDotOut, treeDotOut)
+				return nil
+			}
+			if treeOrphans {
+				printDepListTable(fmt.Sprintf("Suspected Stray / Unused Library Mods in %q (%d)", tree.PackID, len(tree.UnusedLibraries)), tree, tree.UnusedLibraries)
+				return nil
+			}
+			if treeStandalone {
+				printDepListTable(fmt.Sprintf("Standalone Mods in %q (0 deps, 0 dependents — %d)", tree.PackID, len(tree.Standalone)), tree, tree.Standalone)
+				return nil
+			}
+			if treeRoots {
+				printDepListTable(fmt.Sprintf("Top-Level Root Mods in %q (%d)", tree.PackID, len(tree.Roots)), tree, tree.Roots)
+				return nil
+			}
+			if treeShared {
+				printDepListTable(fmt.Sprintf("Shared Library Mods in %q (required by >=2 mods — %d)", tree.PackID, len(tree.SharedLibs)), tree, tree.SharedLibs)
+				return nil
+			}
+			// Auto-switch to compact summary for large packs (>40 enabled mods) unless --depth was explicitly requested.
+			if treeSummary || (len(tree.EnabledMods) > 40 && !cmd.Flags().Changed("depth")) {
+				printDepSummary(tree)
+				return nil
+			}
+			printDepTree(tree, treeDepth, includeOpt)
 			return nil
 		},
 	}
+	treeCmd.Flags().BoolVar(&treeOrphans, "orphans", false, "List suspected stray/unused library or graphics mods nothing requires")
+	treeCmd.Flags().BoolVar(&treeOrphans, "stray", false, "Alias for --orphans")
+	treeCmd.Flags().BoolVar(&treeStandalone, "standalone", false, "List standalone mods (0 non-builtin deps and 0 dependents)")
+	treeCmd.Flags().BoolVar(&treeRoots, "roots", false, "List top-level root mods nothing depends on")
+	treeCmd.Flags().BoolVar(&treeShared, "shared", false, "List shared libraries sorted by how many mods depend on them")
+	treeCmd.Flags().BoolVar(&treeSummary, "summary", false, "Print a compact overview instead of an expanded ASCII tree")
+	treeCmd.Flags().IntVar(&treeDepth, "depth", 0, "Max tree depth (0 = full; collapses repeated subtrees automatically)")
+	treeCmd.Flags().BoolVar(&treeNoOptional, "no-optional", false, "Hide optional dependencies in tree/graph output")
+	treeCmd.Flags().StringVar(&treeDotOut, "dot", "", "Export Graphviz DOT graph to file (or '-' for stdout)")
+	treeCmd.Flags().StringVar(&treeHTMLOut, "html", "", "Export self-contained interactive browser HTML dependency explorer")
 
 	modCmd.AddCommand(listCmd, enableCmd, disableCmd, toggleCmd, installCmd, addLocalCmd, removeCmd, historyCmd, rollbackCmd, pinCmd, unpinCmd, treeCmd)
 	return modCmd
@@ -2276,23 +2333,69 @@ func printDiffReport(rep *pack.DiffReport) {
 	}
 }
 
-func printDepTree(tree *pack.DepTreeReport) {
-	fmt.Printf("Dependency Tree for pack %q (%d top-level root mod(s)):\n\n", tree.PackID, len(tree.Roots))
+func printDepListTable(title string, tree *pack.DepTreeReport, names []string) {
+	fmt.Printf("%s\n\n", title)
+	if len(names) == 0 {
+		fmt.Println("  (none)")
+		return
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "MOD\tVERSION\tROLE\tREQ-BY\tDEPS\tTITLE")
+	for _, name := range names {
+		mod := tree.Mods[name]
+		role := tree.ModRole(name)
+		reqBy := len(tree.RequiredBy[name])
+		deps := len(tree.NonBuiltinDeps(name, false))
+		titleStr := mod.Title
+		if len(titleStr) > 42 {
+			titleStr = titleStr[:41] + "…"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t↑%d\t↓%d\t%s\n", name, mod.Version, role, reqBy, deps, titleStr)
+	}
+	_ = tw.Flush()
+}
+
+func printDepSummary(tree *pack.DepTreeReport) {
+	fmt.Printf("Dependency Summary for pack %q (%d enabled non-builtin mods):\n", tree.PackID, len(tree.EnabledMods))
+	fmt.Printf("  Top-level roots:      %d  (fmm mod tree %s --roots)\n", len(tree.Roots), tree.PackID)
+	fmt.Printf("  Standalone mods:      %d  (fmm mod tree %s --standalone)\n", len(tree.Standalone), tree.PackID)
+	fmt.Printf("  Shared libraries:     %d  (fmm mod tree %s --shared)\n", len(tree.SharedLibs), tree.PackID)
+	fmt.Printf("  Suspected stray libs: %d  (fmm mod tree %s --orphans)\n", len(tree.UnusedLibraries), tree.PackID)
+
+	if len(tree.UnusedLibraries) > 0 {
+		fmt.Println("\nSuspected stray/unused libraries (nothing requires them):")
+		for _, u := range tree.UnusedLibraries {
+			fmt.Printf("  - %s (%s)\n", u, tree.Mods[u].Version)
+		}
+	}
+	if len(tree.SharedLibs) > 0 {
+		limit := min(10, len(tree.SharedLibs))
+		fmt.Printf("\nTop %d most-depended-on libraries:\n", limit)
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "MOD\tVERSION\tREQUIRED BY")
+		for _, lib := range tree.SharedLibs[:limit] {
+			fmt.Fprintf(tw, "%s\t%s\t↑%d mods\n", lib, tree.Mods[lib].Version, len(tree.RequiredBy[lib]))
+		}
+		_ = tw.Flush()
+	}
+	fmt.Printf("\nTip for large packs: open TUI tab '5 Deps' (`fmm`), export an interactive browser graph\n")
+	fmt.Printf("(`fmm mod tree %s --html deps.html`), or pass `--depth 2` for a compact tree.\n", tree.PackID)
+}
+
+func printDepTree(tree *pack.DepTreeReport, maxDepth int, includeOptional bool) {
+	fmt.Printf("Dependency Tree for pack %q (%d top-level root mod(s), %d enabled total):\n\n",
+		tree.PackID, len(tree.Roots), len(tree.EnabledMods))
 	if len(tree.Roots) == 0 {
 		fmt.Println("  (no enabled non-builtin mods)")
 		return
 	}
-	var walk func(name, indent string, visited map[string]bool)
-	walk = func(name, indent string, visited map[string]bool) {
-		edges := tree.DependsOn[name]
-		// Filter out base/builtin noise at deep levels unless helpful; show all non-base deps cleanly.
-		var filtered []pack.DepEdge
-		for _, e := range edges {
-			if e.Target == "base" {
-				continue
-			}
-			filtered = append(filtered, e)
+	expanded := make(map[string]bool)
+	var walk func(name, indent string, depth int, visited map[string]bool)
+	walk = func(name, indent string, depth int, visited map[string]bool) {
+		if maxDepth > 0 && depth >= maxDepth {
+			return
 		}
+		filtered := tree.NonBuiltinDeps(name, includeOptional)
 		for i, e := range filtered {
 			branch := "├─ "
 			childIndent := indent + "│  "
@@ -2313,14 +2416,17 @@ func printDepTree(tree *pack.DepTreeReport) {
 			} else {
 				status = fmt.Sprintf(" %s", mod.Version)
 			}
-			cycle := ""
+			note := ""
 			if visited[e.Target] {
-				cycle = " (cycle)"
+				note = " (cycle)"
+			} else if expanded[e.Target] && len(tree.NonBuiltinDeps(e.Target, includeOptional)) > 0 {
+				note = " (*)"
 			}
-			fmt.Printf("%s%s%s%s%s%s\n", indent, branch, e.Target, status, optTag, cycle)
-			if exists && mod.Enabled && !visited[e.Target] && mod.Source != pack.SourceBuiltin {
+			fmt.Printf("%s%s%s%s%s%s\n", indent, branch, e.Target, status, optTag, note)
+			if exists && mod.Enabled && !visited[e.Target] && !expanded[e.Target] && mod.Source != pack.SourceBuiltin {
+				expanded[e.Target] = true
 				visited[e.Target] = true
-				walk(e.Target, childIndent, visited)
+				walk(e.Target, childIndent, depth+1, visited)
 				delete(visited, e.Target)
 			}
 		}
@@ -2332,7 +2438,7 @@ func printDepTree(tree *pack.DepTreeReport) {
 			pin = " [PIN]"
 		}
 		fmt.Printf("%s %s%s\n", root, mod.Version, pin)
-		walk(root, "", map[string]bool{root: true})
+		walk(root, "", 0, map[string]bool{root: true})
 	}
 	if len(tree.UnusedLibraries) > 0 {
 		fmt.Printf("\nPossible unused library/graphics mods (nothing currently requires them):\n")

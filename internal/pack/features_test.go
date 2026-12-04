@@ -222,13 +222,21 @@ func TestPinningChangelogDiffDepTreeAndSteamSafeIsolatedSaves(t *testing.T) {
 		t.Fatalf("expected pinned flib skipped on UpdateMods, got updated=%v err=%v", updated, err)
 	}
 
-	// 3. Dependency tree & WhyMod!
+	// 3. Dependency tree, standalone/stray/shared detection, DOT/HTML export & WhyMod!
 	tree, err := mgr.BuildDepTree(mf.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tree.UnusedLibraries) != 1 || tree.UnusedLibraries[0] != "unused-lib" {
 		t.Fatalf("expected unused-lib flagged as unused library, got %v", tree.UnusedLibraries)
+	}
+	dot := ExportDepGraphDOT(tree, true)
+	if !strings.Contains(dot, `"mega-overhaul" -> "flib"`) || !strings.Contains(dot, `unused-lib`) {
+		t.Fatalf("unexpected DOT export:\n%s", dot)
+	}
+	htmlDoc := ExportDepGraphHTML(tree, true)
+	if !strings.Contains(htmlDoc, "FMM Dependency Explorer") || !strings.Contains(htmlDoc, "mega-overhaul") {
+		t.Fatalf("unexpected HTML export (%d bytes)", len(htmlDoc))
 	}
 	why, err := mgr.WhyMod(mf.ID, "flib")
 	if err != nil {

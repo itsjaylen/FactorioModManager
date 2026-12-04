@@ -36,6 +36,7 @@ const (
 	tabPortal
 	tabHealth
 	tabSettings
+	tabDeps
 )
 
 type modalKind int
@@ -203,6 +204,18 @@ type Model struct {
 	snapshotCursor     int
 	snapshotCreating   bool
 
+	// Dependency Explorer tab state (5 Deps)
+	depTree           *pack.DepTreeReport
+	depRoleFilter     string // "all", "root", "standalone", "stray", "lib"
+	depFilter         textinput.Model
+	depFiltering      bool
+	filteredDeps      []string
+	depCursor         int
+	depFocusMod       string
+	depBreadcrumbs    []string
+	depNeighbors      []depNeighborItem
+	depNeighborCursor int
+
 	// Dependency "Why" & Update Preview modal state
 	whyReport        *pack.WhyModReport
 	pendingUpdates   []pack.UpdateStatus
@@ -314,6 +327,10 @@ func NewModel(mgr *pack.Manager) Model {
 	settingsFilter.Placeholder = "filter mod settings..."
 	settingsFilter.CharLimit = 80
 
+	depFilter := textinput.New()
+	depFilter.Placeholder = "filter deps (400+ mods)..."
+	depFilter.CharLimit = 80
+
 	m1 := textinput.New()
 	m1.CharLimit = 256
 	m2 := textinput.New()
@@ -335,6 +352,8 @@ func NewModel(mgr *pack.Manager) Model {
 		portalInput:    portalInput,
 		portalSort:     defaultSort,
 		settingsFilter: settingsFilter,
+		depFilter:      depFilter,
+		depRoleFilter:  "all",
 		modalInput1:    m1,
 		modalInput2:    m2,
 		progressWidth:  24,
@@ -402,6 +421,7 @@ func (m *Model) reloadCurrentPack() {
 	m.packMods = mods
 	m.applyModFilter()
 	m.reloadModSettings()
+	m.reloadDepTree()
 }
 
 func (m *Model) reloadModSettings() {
@@ -519,6 +539,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.portalInput.Width = inputW
 		m.modFilter.Width = inputW
 		m.settingsFilter.Width = inputW
+		m.depFilter.Width = inputW
 		m.progressWidth = max(14, min(32, m.width/4))
 		return m, nil
 
@@ -761,6 +782,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.settingsFiltering {
 			return m.handleSettingsFilterKey(msg)
 		}
+		if m.depFiltering {
+			return m.handleDepFilterKey(msg)
+		}
 		return m.handleMainKey(msg)
 	}
 
@@ -858,11 +882,16 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = focusRight
 		m.reloadModSettings()
 		return m, nil
+	case config.MatchesKey(k, kb.TabDeps):
+		m.tab = tabDeps
+		m.focus = focusRight
+		m.reloadDepTree()
+		return m, nil
 	case config.MatchesKey(k, kb.TabPrev):
-		m.tab = rightTab((int(m.tab) + 3) % 4)
+		m.tab = rightTab((int(m.tab) + 4) % 5)
 		return m, nil
 	case config.MatchesKey(k, kb.TabNext):
-		m.tab = rightTab((int(m.tab) + 1) % 4)
+		m.tab = rightTab((int(m.tab) + 1) % 5)
 		return m, nil
 	}
 
@@ -878,6 +907,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHealthKey(k)
 	case tabSettings:
 		return m.handleSettingsKey(k)
+	case tabDeps:
+		return m.handleDepsKey(k)
 	}
 	return m, nil
 }
@@ -1923,20 +1954,33 @@ func (m Model) renderRightPane(width, height int) string {
 	innerW := max(20, width-4)
 	innerH := max(5, height-2)
 
-	// Tab header
+	// Tab header (automatically compacts labels on narrow terminals so all 5 tabs stay visible!)
+	installedLabel := "1 Installed"
 	healthLabel := "3 Health"
-	if m.health != nil && len(m.health.Issues) > 0 {
-		healthLabel = fmt.Sprintf("3 Health (%d!)", len(m.health.Issues))
-	}
 	settingsLabel := "4 Settings"
-	if len(m.settingsList) > 0 {
-		settingsLabel = fmt.Sprintf("4 Settings (%d)", len(m.settingsList))
+	depsLabel := "5 Deps"
+	if innerW < 64 {
+		installedLabel = "1 Mods"
+		healthLabel = "3 Hlth"
+		settingsLabel = "4 Cfg"
+		depsLabel = "5 Deps"
+	} else {
+		if m.health != nil && len(m.health.Issues) > 0 {
+			healthLabel = fmt.Sprintf("3 Health (%d!)", len(m.health.Issues))
+		}
+		if len(m.settingsList) > 0 {
+			settingsLabel = fmt.Sprintf("4 Settings (%d)", len(m.settingsList))
+		}
+		if m.depTree != nil && len(m.depTree.UnusedLibraries) > 0 {
+			depsLabel = fmt.Sprintf("5 Deps (%d?)", len(m.depTree.UnusedLibraries))
+		}
 	}
 	tabs := []string{
-		renderTab("1 Installed", m.tab == tabInstalled),
+		renderTab(installedLabel, m.tab == tabInstalled),
 		renderTab("2 Portal", m.tab == tabPortal),
 		renderTab(healthLabel, m.tab == tabHealth),
 		renderTab(settingsLabel, m.tab == tabSettings),
+		renderTab(depsLabel, m.tab == tabDeps),
 	}
 	tabRow := clampLine(strings.Join(tabs, " "), innerW)
 
@@ -1954,6 +1998,8 @@ func (m Model) renderRightPane(width, height int) string {
 		bodyLines = append(bodyLines, m.renderHealthTab(innerW, availH)...)
 	case tabSettings:
 		bodyLines = append(bodyLines, m.renderSettingsTab(innerW, availH)...)
+	case tabDeps:
+		bodyLines = append(bodyLines, m.renderDepsTab(innerW, availH)...)
 	}
 
 	// Ensure every line is strictly single-line so nothing can ever push the header/search bar off-screen!
@@ -2313,6 +2359,14 @@ func (m Model) renderHelpBar() string {
 			hint = fmt.Sprintf("%s:toggle/edit %s:filter %s:scope %s:reset %s:reload %s:packs %s:quit",
 				config.PrimaryKey(kb.EditSetting), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.CycleScope),
 				config.PrimaryKey(kb.ResetSetting), config.PrimaryKey(kb.Refresh), config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+		case tabDeps:
+			if m.depFocusMod != "" {
+				hint = fmt.Sprintf("Enter:jump-neighbor Backspace/Esc:back Space:toggle %s:packs %s:quit",
+					config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+			} else {
+				hint = fmt.Sprintf("Enter:drill-in f:role(all/root/standalone/stray/lib) %s:search Space:toggle e:export-html %s:packs %s:quit",
+					config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+			}
 		}
 	}
 	return helpBarStyle.Render(truncate(hint, m.width-2))
@@ -2607,6 +2661,8 @@ func (m Model) renderModalOverlay() string {
 			fmt.Sprintf("Settings: %s (toggle/edit) • %s (filter) • %s (scope) • %s (reset default)",
 				config.FormatKeys(kb.EditSetting), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.CycleScope),
 				config.FormatKeys(kb.ResetSetting)),
+			fmt.Sprintf("Deps (%s): Enter (drill into neighbors) • f (filter All/Roots/Standalone/Stray/Libs) • %s (search) • Space (toggle) • e (HTML graph)",
+				config.PrimaryKey(kb.TabDeps), config.PrimaryKey(kb.Filter)),
 			"",
 			mutedStyle.Render("Tip: Customize all keybinds & retention policy in ~/.config/fmm/config.json (or Nix Home Manager)."),
 			mutedStyle.Render("Press Esc or Enter to close."),
