@@ -83,7 +83,10 @@
           subPackages = [ "." ];
 
           env.CGO_ENABLED = 1;
-          vendorHash = "sha256-WWag9ASVUlMJv2vTQ9tpCMiVWtXeHBHf3ciT90vYHFo=";
+          # Use proxyVendor so `replace => ..` always compiles live ../internal/* sources
+          # instead of freezing an older copy of ../internal/* into the vendor FOD!
+          proxyVendor = true;
+          vendorHash = "sha256-27qtaivuaP+EHglDHJigLKnPC6iiIKsDFyvVU1HXHAM=";
 
           tags =
             [ "desktop" "production" ]
