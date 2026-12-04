@@ -36,6 +36,7 @@ const (
 	tabPortal
 	tabHealth
 	tabSettings
+	tabDeps
 )
 
 type modalKind int
@@ -50,6 +51,9 @@ const (
 	modalEditSetting
 	modalRollbackMod
 	modalSnapshots
+	modalPool
+	modalWhyMod
+	modalUpdatePreview
 	modalConfirmDeletePack
 	modalConfirmRemoveMod
 	modalHelp
@@ -129,6 +133,24 @@ type activateDoneMsg struct {
 	err      error
 }
 
+type updateCheckDoneMsg struct {
+	packID   string
+	statuses []pack.UpdateStatus
+	err      error
+}
+
+type poolOptimizedMsg struct {
+	summary *pool.OptimizeSummary
+	err     error
+}
+
+type poolPrunedMsg struct {
+	removed      int
+	keptRetained int
+	freed        int64
+	err          error
+}
+
 // Model is the main Bubble Tea model for FMM.
 type Model struct {
 	mgr    *pack.Manager
@@ -181,6 +203,24 @@ type Model struct {
 	packSnapshots      []pack.Snapshot
 	snapshotCursor     int
 	snapshotCreating   bool
+
+	// Dependency Explorer tab state (5 Deps)
+	depTree           *pack.DepTreeReport
+	depRoleFilter     string // "all", "root", "standalone", "stray", "lib"
+	depFilter         textinput.Model
+	depFiltering      bool
+	filteredDeps      []string
+	depCursor         int
+	depFocusMod       string
+	depBreadcrumbs    []string
+	depNeighbors      []depNeighborItem
+	depNeighborCursor int
+
+	// Dependency "Why" & Update Preview modal state
+	whyReport        *pack.WhyModReport
+	pendingUpdates   []pack.UpdateStatus
+	pendingAllStatus []pack.UpdateStatus
+	updateCursor     int
 
 	// Modal state
 	modal        modalKind
@@ -287,6 +327,10 @@ func NewModel(mgr *pack.Manager) Model {
 	settingsFilter.Placeholder = "filter mod settings..."
 	settingsFilter.CharLimit = 80
 
+	depFilter := textinput.New()
+	depFilter.Placeholder = "filter deps (400+ mods)..."
+	depFilter.CharLimit = 80
+
 	m1 := textinput.New()
 	m1.CharLimit = 256
 	m2 := textinput.New()
@@ -308,6 +352,8 @@ func NewModel(mgr *pack.Manager) Model {
 		portalInput:    portalInput,
 		portalSort:     defaultSort,
 		settingsFilter: settingsFilter,
+		depFilter:      depFilter,
+		depRoleFilter:  "all",
 		modalInput1:    m1,
 		modalInput2:    m2,
 		progressWidth:  24,
@@ -375,6 +421,7 @@ func (m *Model) reloadCurrentPack() {
 	m.packMods = mods
 	m.applyModFilter()
 	m.reloadModSettings()
+	m.reloadDepTree()
 }
 
 func (m *Model) reloadModSettings() {
@@ -492,6 +539,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.portalInput.Width = inputW
 		m.modFilter.Width = inputW
 		m.settingsFilter.Width = inputW
+		m.depFilter.Width = inputW
 		m.progressWidth = max(14, min(32, m.width/4))
 		return m, nil
 
@@ -671,6 +719,56 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reloadAll()
 		return m, nil
 
+	case updateCheckDoneMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Update check failed: "+msg.err.Error())
+			return m, nil
+		}
+		var avail []pack.UpdateStatus
+		pinnedCount, localCount := 0, 0
+		for _, st := range msg.statuses {
+			if st.HasUpdate {
+				avail = append(avail, st)
+			} else if st.Pinned {
+				pinnedCount++
+			} else if st.Status == "local" {
+				localCount++
+			}
+		}
+		if len(avail) == 0 {
+			m.setStatus(statusSuccess, fmt.Sprintf("All unpinned portal mods are up to date (%d pinned, %d local skipped).", pinnedCount, localCount))
+			return m, nil
+		}
+		m.pendingAllStatus = msg.statuses
+		m.pendingUpdates = avail
+		m.updateCursor = 0
+		m.modal = modalUpdatePreview
+		m.modalErrText = ""
+		return m, nil
+
+	case poolOptimizedMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Pool optimize failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Optimized %d zip(s), cold-deduped %d version(s) — saved %s!",
+				msg.summary.Optimized, msg.summary.ColdDeduped, formatBytesTUI(msg.summary.BytesSaved())))
+		}
+		m.reloadAll()
+		return m, nil
+
+	case poolPrunedMsg:
+		m.endBusy()
+		if msg.err != nil {
+			m.setStatus(statusErr, "Pool prune failed: "+msg.err.Error())
+		} else {
+			m.setStatus(statusSuccess, fmt.Sprintf("Pruned %d archive(s) (%s freed, %d retained kept).",
+				msg.removed, formatBytesTUI(msg.freed), msg.keptRetained))
+		}
+		m.reloadAll()
+		return m, nil
+
 	case tea.KeyMsg:
 		if m.modal != modalNone {
 			return m.handleModalKey(msg)
@@ -683,6 +781,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.settingsFiltering {
 			return m.handleSettingsFilterKey(msg)
+		}
+		if m.depFiltering {
+			return m.handleDepFilterKey(msg)
 		}
 		return m.handleMainKey(msg)
 	}
@@ -781,11 +882,16 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.focus = focusRight
 		m.reloadModSettings()
 		return m, nil
+	case config.MatchesKey(k, kb.TabDeps):
+		m.tab = tabDeps
+		m.focus = focusRight
+		m.reloadDepTree()
+		return m, nil
 	case config.MatchesKey(k, kb.TabPrev):
-		m.tab = rightTab((int(m.tab) + 3) % 4)
+		m.tab = rightTab((int(m.tab) + 4) % 5)
 		return m, nil
 	case config.MatchesKey(k, kb.TabNext):
-		m.tab = rightTab((int(m.tab) + 1) % 4)
+		m.tab = rightTab((int(m.tab) + 1) % 5)
 		return m, nil
 	}
 
@@ -801,6 +907,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHealthKey(k)
 	case tabSettings:
 		return m.handleSettingsKey(k)
+	case tabDeps:
+		return m.handleDepsKey(k)
 	}
 	return m, nil
 }
@@ -842,6 +950,10 @@ func (m Model) handlePacksKey(k string) (tea.Model, tea.Cmd) {
 		if m.currentMF != nil {
 			m.openSnapshotsModal()
 		}
+	case config.MatchesKey(k, kb.PoolManager):
+		m.reloadCacheStats()
+		m.modal = modalPool
+		m.modalErrText = ""
 	case config.MatchesKey(k, kb.ActivatePack):
 		if m.currentMF != nil && !m.busy {
 			packID, packName := m.currentMF.ID, m.currentMF.Name
@@ -928,22 +1040,39 @@ func (m Model) handleInstalledModsKey(k string) (tea.Model, tea.Cmd) {
 				m.modalErrText = ""
 			}
 		}
+	case config.MatchesKey(k, kb.PinMod):
+		if m.currentMF != nil && m.modCursor >= 0 && m.modCursor < len(m.filteredMod) {
+			mod := m.filteredMod[m.modCursor]
+			pinned, err := m.mgr.ToggleModPin(m.currentMF.ID, mod.Name)
+			if err != nil {
+				m.setStatus(statusWarn, err.Error())
+			} else if pinned {
+				m.setStatus(statusSuccess, fmt.Sprintf("Pinned %s at %s (will be skipped by updates).", mod.Name, mod.Version))
+				m.reloadAll()
+			} else {
+				m.setStatus(statusSuccess, fmt.Sprintf("Unpinned %s.", mod.Name))
+				m.reloadAll()
+			}
+		}
+	case config.MatchesKey(k, kb.WhyMod):
+		if m.currentMF != nil && m.modCursor >= 0 && m.modCursor < len(m.filteredMod) {
+			mod := m.filteredMod[m.modCursor]
+			if why, err := m.mgr.WhyMod(m.currentMF.ID, mod.Name); err != nil {
+				m.setStatus(statusErr, err.Error())
+			} else {
+				m.whyReport = why
+				m.modal = modalWhyMod
+				m.modalErrText = ""
+			}
+		}
 	case config.MatchesKey(k, kb.UpdateMods):
 		if m.currentMF != nil && !m.busy {
 			packID := m.currentMF.ID
-			ch := m.progressCh
-			m.beginBusy("Updating portal mods")
-			return m, tea.Batch(
-				listenProgressCmd(ch),
-				func() tea.Msg {
-					statuses, updated, err := m.mgr.UpdateMods(context.Background(), packID, func(modName string, dl, tot int64) {
-						if tot > 0 {
-							sendProgress(ch, int(dl/1024), int(tot/1024), modName)
-						}
-					})
-					return updateDoneMsg{updated: updated, statuses: statuses, err: err}
-				},
-			)
+			m.beginBusy("Checking Mod Portal for updates & changelogs...")
+			return m, func() tea.Msg {
+				statuses, err := m.mgr.CheckUpdates(context.Background(), packID, true)
+				return updateCheckDoneMsg{packID: packID, statuses: statuses, err: err}
+			}
 		}
 	case config.MatchesKey(k, kb.FixDeps):
 		if m.currentMF != nil && !m.busy {
@@ -1238,6 +1367,89 @@ func (m Model) handleModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case modalHelp:
 		if k == "?" || k == "q" || k == "enter" {
 			m.modal = modalNone
+		}
+		return m, nil
+
+	case modalWhyMod:
+		if k == "q" || k == "enter" || k == "w" {
+			m.modal = modalNone
+		}
+		return m, nil
+
+	case modalPool:
+		if k == "q" {
+			m.modal = modalNone
+			return m, nil
+		}
+		if m.busy {
+			m.modalErrText = "Busy — wait for current task to finish."
+			return m, nil
+		}
+		switch k {
+		case "o", "enter":
+			m.modal = modalNone
+			opts := m.mgr.DefaultOptimizeOptions()
+			ch := m.progressCh
+			m.beginBusy("Optimizing & deduping pool")
+			return m, tea.Batch(
+				listenProgressCmd(ch),
+				func() tea.Msg {
+					sum, err := m.mgr.OptimizePool(opts, func(done, total int, item string) {
+						sendProgress(ch, done, total, item)
+					})
+					return poolOptimizedMsg{summary: sum, err: err}
+				},
+			)
+		case "p":
+			m.modal = modalNone
+			m.beginBusy("Pruning expired unreferenced pool archives...")
+			return m, func() tea.Msg {
+				rem, kept, freed, err := m.mgr.PrunePool(false)
+				return poolPrunedMsg{removed: rem, keptRetained: kept, freed: freed, err: err}
+			}
+		case "F":
+			m.modal = modalNone
+			m.beginBusy("Force-pruning unreferenced pool archives...")
+			return m, func() tea.Msg {
+				rem, kept, freed, err := m.mgr.PrunePool(true)
+				return poolPrunedMsg{removed: rem, keptRetained: kept, freed: freed, err: err}
+			}
+		}
+		return m, nil
+
+	case modalUpdatePreview:
+		switch k {
+		case "q":
+			m.modal = modalNone
+			return m, nil
+		case "j", "down":
+			if m.updateCursor < len(m.pendingUpdates)-1 {
+				m.updateCursor++
+			}
+			return m, nil
+		case "k", "up":
+			if m.updateCursor > 0 {
+				m.updateCursor--
+			}
+			return m, nil
+		case "enter", "y":
+			if m.currentMF != nil && !m.busy {
+				packID := m.currentMF.ID
+				ch := m.progressCh
+				m.modal = modalNone
+				m.beginBusy("Updating portal mods")
+				return m, tea.Batch(
+					listenProgressCmd(ch),
+					func() tea.Msg {
+						statuses, updated, err := m.mgr.UpdateMods(context.Background(), packID, func(modName string, dl, tot int64) {
+							if tot > 0 {
+								sendProgress(ch, int(dl/1024), int(tot/1024), modName)
+							}
+						})
+						return updateDoneMsg{updated: updated, statuses: statuses, err: err}
+					},
+				)
+			}
 		}
 		return m, nil
 
@@ -1742,20 +1954,33 @@ func (m Model) renderRightPane(width, height int) string {
 	innerW := max(20, width-4)
 	innerH := max(5, height-2)
 
-	// Tab header
+	// Tab header (automatically compacts labels on narrow terminals so all 5 tabs stay visible!)
+	installedLabel := "1 Installed"
 	healthLabel := "3 Health"
-	if m.health != nil && len(m.health.Issues) > 0 {
-		healthLabel = fmt.Sprintf("3 Health (%d!)", len(m.health.Issues))
-	}
 	settingsLabel := "4 Settings"
-	if len(m.settingsList) > 0 {
-		settingsLabel = fmt.Sprintf("4 Settings (%d)", len(m.settingsList))
+	depsLabel := "5 Deps"
+	if innerW < 64 {
+		installedLabel = "1 Mods"
+		healthLabel = "3 Hlth"
+		settingsLabel = "4 Cfg"
+		depsLabel = "5 Deps"
+	} else {
+		if m.health != nil && len(m.health.Issues) > 0 {
+			healthLabel = fmt.Sprintf("3 Health (%d!)", len(m.health.Issues))
+		}
+		if len(m.settingsList) > 0 {
+			settingsLabel = fmt.Sprintf("4 Settings (%d)", len(m.settingsList))
+		}
+		if m.depTree != nil && len(m.depTree.UnusedLibraries) > 0 {
+			depsLabel = fmt.Sprintf("5 Deps (%d?)", len(m.depTree.UnusedLibraries))
+		}
 	}
 	tabs := []string{
-		renderTab("1 Installed", m.tab == tabInstalled),
+		renderTab(installedLabel, m.tab == tabInstalled),
 		renderTab("2 Portal", m.tab == tabPortal),
 		renderTab(healthLabel, m.tab == tabHealth),
 		renderTab(settingsLabel, m.tab == tabSettings),
+		renderTab(depsLabel, m.tab == tabDeps),
 	}
 	tabRow := clampLine(strings.Join(tabs, " "), innerW)
 
@@ -1773,6 +1998,8 @@ func (m Model) renderRightPane(width, height int) string {
 		bodyLines = append(bodyLines, m.renderHealthTab(innerW, availH)...)
 	case tabSettings:
 		bodyLines = append(bodyLines, m.renderSettingsTab(innerW, availH)...)
+	case tabDeps:
+		bodyLines = append(bodyLines, m.renderDepsTab(innerW, availH)...)
 	}
 
 	// Ensure every line is strictly single-line so nothing can ever push the header/search bar off-screen!
@@ -1843,8 +2070,12 @@ func (m Model) renderInstalledTab(width, height int) []string {
 			if verStr == "" {
 				verStr = "-"
 			}
+			pinBadge := ""
+			if mod.Pinned {
+				pinBadge = " " + badgeActivePackStyle.Render("[PIN]")
+			}
 			nameCol := padRightVisual(truncate(mod.Name, nameW), nameW)
-			row := fmt.Sprintf("%s %s %-10s %s", chk, nameCol, truncate(verStr, 10), srcBadge)
+			row := fmt.Sprintf("%s %s %-10s %s%s", chk, nameCol, truncate(verStr, 10), srcBadge, pinBadge)
 			if i == m.modCursor {
 				lines = append(lines, selectedLine(row, width))
 			} else {
@@ -2103,16 +2334,18 @@ func (m Model) renderHelpBar() string {
 	kb := &m.mgr.Config.Keybinds
 	var hint string
 	if m.focus == focusPacks {
-		hint = fmt.Sprintf("%s/%s:sel %s:mods %s:new %s:clone %s:snap %s:imp %s:exp %s:act %s:play %s:del %s:help %s:quit",
+		hint = fmt.Sprintf("%s/%s:sel %s:mods %s:new %s:clone %s:snap %s:pool %s:imp %s:exp %s:act %s:play %s:del %s:help %s:quit",
 			config.PrimaryKey(kb.Up), config.PrimaryKey(kb.Down), config.PrimaryKey(kb.SwitchPane),
 			config.PrimaryKey(kb.NewPack), config.PrimaryKey(kb.ClonePack), config.PrimaryKey(kb.SnapshotPack),
+			config.PrimaryKey(kb.PoolManager),
 			config.PrimaryKey(kb.Import), config.PrimaryKey(kb.Export), config.PrimaryKey(kb.ActivatePack),
 			config.PrimaryKey(kb.LaunchPack), config.PrimaryKey(kb.DeletePack), config.PrimaryKey(kb.Help), config.PrimaryKey(kb.Quit))
 	} else {
 		switch m.tab {
 		case tabInstalled:
-			hint = fmt.Sprintf("%s:toggle %s:filter %s:local %s:update %s:rollback %s:deps %s:rm %s:packs %s:quit",
-				config.PrimaryKey(kb.ToggleMod), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.AddLocal),
+			hint = fmt.Sprintf("%s:toggle %s:pin %s:why %s:filter %s:local %s:update %s:rollback %s:deps %s:rm %s:packs %s:quit",
+				config.PrimaryKey(kb.ToggleMod), config.PrimaryKey(kb.PinMod), config.PrimaryKey(kb.WhyMod),
+				config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.AddLocal),
 				config.PrimaryKey(kb.UpdateMods), config.PrimaryKey(kb.RollbackMod), config.PrimaryKey(kb.FixDeps),
 				config.PrimaryKey(kb.RemoveMod), config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
 		case tabPortal:
@@ -2126,6 +2359,14 @@ func (m Model) renderHelpBar() string {
 			hint = fmt.Sprintf("%s:toggle/edit %s:filter %s:scope %s:reset %s:reload %s:packs %s:quit",
 				config.PrimaryKey(kb.EditSetting), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.CycleScope),
 				config.PrimaryKey(kb.ResetSetting), config.PrimaryKey(kb.Refresh), config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+		case tabDeps:
+			if m.depFocusMod != "" {
+				hint = fmt.Sprintf("Enter:jump-neighbor Backspace/Esc:back Space:toggle %s:packs %s:quit",
+					config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+			} else {
+				hint = fmt.Sprintf("Enter:drill-in f:role(all/root/standalone/stray/lib) %s:search Space:toggle e:export-html %s:packs %s:quit",
+					config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.SwitchPane), config.PrimaryKey(kb.Quit))
+			}
 		}
 	}
 	return helpBarStyle.Render(truncate(hint, m.width-2))
@@ -2262,6 +2503,126 @@ func (m Model) renderModalOverlay() string {
 		}
 		body = strings.Join(lines, "\n")
 
+	case modalPool:
+		st := m.poolStats
+		engine := m.mgr.Config.Compression.EffectiveMode()
+		if engine == "auto" {
+			if m.mgr.Config.Compression.ResolveOxipng() != "" {
+				engine = fmt.Sprintf("auto (oxipng -o%d + DEFLATE-9)", m.mgr.Config.Compression.EffectiveLevel())
+			} else {
+				engine = "auto (DEFLATE-9; oxipng not found)"
+			}
+		}
+		lines := []string{
+			paneTitleStyle.Render("Mod Cache Pool & Storage Optimizer"),
+			"",
+			fmt.Sprintf("Pool Directory:      %s", st.Dir),
+			fmt.Sprintf("Cached Zips:         %d  (optimized: %d)", st.Count, st.OptimizedCount),
+			fmt.Sprintf("Cold-Deduped Mods:   %d  (blob store: %s)", st.ColdCount, formatBytesTUI(st.BlobBytes)),
+			fmt.Sprintf("Retained (Rollback): %d", st.RetainedCount),
+			fmt.Sprintf("Total Disk Usage:    %s", formatBytesTUI(st.TotalBytes)),
+			fmt.Sprintf("Total Space Saved:   %s", badgeEnabledStyle.Render(formatBytesTUI(st.SavedBytes))),
+			fmt.Sprintf("Compression Engine:  %s", engine),
+			fmt.Sprintf("Cold Version Dedup:  %v", m.mgr.Config.Compression.IsColdDedupEnabled()),
+			"",
+			mutedStyle.Render("o / Enter: optimize & cold-dedup pool  •  p: prune expired  •  F: force-prune  •  Esc: close"),
+		}
+		body = strings.Join(lines, "\n")
+
+	case modalWhyMod:
+		if m.whyReport == nil {
+			body = "No dependency data."
+		} else {
+			w := m.whyReport
+			pinTag := ""
+			if w.Mod.Pinned {
+				pinTag = " " + badgeActivePackStyle.Render("[PINNED]")
+			}
+			lines := []string{
+				paneTitleStyle.Render(fmt.Sprintf("Dependency Info: %s (%s)", w.Mod.Name, w.Mod.Version)) + pinTag,
+				"",
+			}
+			if w.IsRoot {
+				lines = append(lines, badgeEnabledStyle.Render("Top-level mod")+" — not required by any other enabled mod.")
+			} else {
+				lines = append(lines, fmt.Sprintf("Required by:  %s", strings.Join(w.RequiredBy, ", ")))
+			}
+			if len(w.OptionalBy) > 0 {
+				lines = append(lines, fmt.Sprintf("Optional for: %s", strings.Join(w.OptionalBy, ", ")))
+			}
+			if len(w.Chains) > 0 {
+				lines = append(lines, "", paneTitleStyle.Render("Dependency Chains:"))
+				for i, ch := range w.Chains {
+					if i >= 6 {
+						lines = append(lines, mutedStyle.Render(fmt.Sprintf("  ... and %d more", len(w.Chains)-i)))
+						break
+					}
+					lines = append(lines, "  "+strings.Join(ch, " -> "))
+				}
+			}
+			if len(w.DependsOn) > 0 {
+				lines = append(lines, "", paneTitleStyle.Render("Depends On:"))
+				for i, d := range w.DependsOn {
+					if i >= 8 {
+						lines = append(lines, mutedStyle.Render(fmt.Sprintf("  ... and %d more", len(w.DependsOn)-i)))
+						break
+					}
+					opt := ""
+					if d.Optional {
+						opt = " (optional)"
+					}
+					lines = append(lines, "  - "+d.Raw+opt)
+				}
+			}
+			lines = append(lines, "", mutedStyle.Render("Press Esc, w, or Enter to close."))
+			body = strings.Join(lines, "\n")
+		}
+
+	case modalUpdatePreview:
+		pinnedCnt, localCnt := 0, 0
+		for _, st := range m.pendingAllStatus {
+			if st.Pinned {
+				pinnedCnt++
+			} else if st.Status == "local" {
+				localCnt++
+			}
+		}
+		lines := []string{
+			paneTitleStyle.Render(fmt.Sprintf("Update Preview (%d update(s); %d pinned, %d local skipped)", len(m.pendingUpdates), pinnedCnt, localCnt)),
+			"",
+		}
+		maxRows := 7
+		start := 0
+		if m.updateCursor >= maxRows {
+			start = m.updateCursor - maxRows + 1
+		}
+		for i := start; i < len(m.pendingUpdates) && i < start+maxRows; i++ {
+			st := m.pendingUpdates[i]
+			row := fmt.Sprintf("  %-26s  %s -> %s", truncate(st.ModName, 26), st.CurrentVersion, st.LatestVersion)
+			if i == m.updateCursor {
+				row = badgeActivePackStyle.Render("> ") + fmt.Sprintf("%-26s  %s -> %s", truncate(st.ModName, 26), st.CurrentVersion, st.LatestVersion)
+			}
+			lines = append(lines, row)
+		}
+		lines = append(lines, "", mutedStyle.Render(strings.Repeat("─", min(76, max(20, m.width-12)))))
+		if m.updateCursor >= 0 && m.updateCursor < len(m.pendingUpdates) {
+			sel := m.pendingUpdates[m.updateCursor]
+			lines = append(lines, paneTitleStyle.Render(fmt.Sprintf("Changelog: %s (%s -> %s)", sel.ModName, sel.CurrentVersion, sel.LatestVersion)))
+			if sel.Changelog == "" {
+				lines = append(lines, mutedStyle.Render("  (No changelog entries provided by mod author.)"))
+			} else {
+				clLines := strings.Split(sel.Changelog, "\n")
+				if len(clLines) > 10 {
+					clLines = append(clLines[:10], "  ... (run `fmm portal changelog "+sel.ModName+"` for full notes)")
+				}
+				for _, cl := range clLines {
+					lines = append(lines, truncate(cl, min(78, max(24, m.width-10))))
+				}
+			}
+		}
+		lines = append(lines, "", mutedStyle.Render("↑/↓: inspect changelogs  •  Enter/y: apply updates (auto-snapshots first)  •  Esc: cancel"))
+		body = strings.Join(lines, "\n")
+
 	case modalConfirmDeletePack:
 		body = fmt.Sprintf("%s\n\nPermanently delete modpack %q and its isolated mods/ folder?\n(Shared portal downloads cache is preserved.)\n\n%s",
 			badgeErrorStyle.Render("Confirm Delete Modpack"),
@@ -2284,12 +2645,14 @@ func (m Model) renderModalOverlay() string {
 				config.FormatKeys(kb.SwitchPane), config.PrimaryKey(kb.TabInstalled), config.PrimaryKey(kb.TabPortal),
 				config.PrimaryKey(kb.TabHealth), config.PrimaryKey(kb.TabSettings), config.PrimaryKey(kb.TabPrev),
 				config.PrimaryKey(kb.TabNext), config.PrimaryKey(kb.Help), config.FormatKeys(kb.Quit)),
-			fmt.Sprintf("Packs:    %s (new) • %s (clone) • %s (snapshots) • %s (import) • %s (export) • %s (activate) • %s (launch) • %s (delete)",
+			fmt.Sprintf("Packs:    %s (new) • %s (clone) • %s (snapshots) • %s (pool/optimize) • %s (import) • %s (export) • %s (activate) • %s (launch) • %s (delete)",
 				config.PrimaryKey(kb.NewPack), config.PrimaryKey(kb.ClonePack), config.PrimaryKey(kb.SnapshotPack),
+				config.PrimaryKey(kb.PoolManager),
 				config.PrimaryKey(kb.Import), config.PrimaryKey(kb.Export), config.PrimaryKey(kb.ActivatePack),
 				config.PrimaryKey(kb.LaunchPack), config.FormatKeys(kb.DeletePack)),
-			fmt.Sprintf("Mods:     %s (toggle) • %s (filter) • %s (add local) • %s (update) • %s (rollback) • %s (fix deps) • %s (remove)",
-				config.FormatKeys(kb.ToggleMod), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.AddLocal),
+			fmt.Sprintf("Mods:     %s (toggle) • %s (pin) • %s (why/deps) • %s (filter) • %s (add local) • %s (update+changelog) • %s (rollback) • %s (fix deps) • %s (remove)",
+				config.FormatKeys(kb.ToggleMod), config.PrimaryKey(kb.PinMod), config.PrimaryKey(kb.WhyMod),
+				config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.AddLocal),
 				config.PrimaryKey(kb.UpdateMods), config.PrimaryKey(kb.RollbackMod), config.PrimaryKey(kb.FixDeps),
 				config.FormatKeys(kb.RemoveMod)),
 			fmt.Sprintf("Portal:   %s (search) • %s (sync cache) • %s (sort) • %s (install + deps)",
@@ -2298,6 +2661,8 @@ func (m Model) renderModalOverlay() string {
 			fmt.Sprintf("Settings: %s (toggle/edit) • %s (filter) • %s (scope) • %s (reset default)",
 				config.FormatKeys(kb.EditSetting), config.PrimaryKey(kb.Filter), config.PrimaryKey(kb.CycleScope),
 				config.FormatKeys(kb.ResetSetting)),
+			fmt.Sprintf("Deps (%s): Enter (drill into neighbors) • f (filter All/Roots/Standalone/Stray/Libs) • %s (search) • Space (toggle) • e (HTML graph)",
+				config.PrimaryKey(kb.TabDeps), config.PrimaryKey(kb.Filter)),
 			"",
 			mutedStyle.Render("Tip: Customize all keybinds & retention policy in ~/.config/fmm/config.json (or Nix Home Manager)."),
 			mutedStyle.Render("Press Esc or Enter to close."),
@@ -2367,6 +2732,19 @@ func truncate(s string, maxLen int) string {
 		return string(r[:maxLen])
 	}
 	return string(r[:maxLen-1]) + "…"
+}
+
+func formatBytesTUI(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.2f GiB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(b)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
 }
 
 func formatDownloads(n int) string {

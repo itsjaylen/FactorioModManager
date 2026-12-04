@@ -233,8 +233,9 @@ type Config struct {
 	Concurrency          int             `json:"concurrency"`
 	AutoBackupOnActivate *bool           `json:"auto_backup_on_activate"`
 	AutoSyncSettingsBack *bool           `json:"auto_sync_settings_back"`
-	DefaultSpaceAge      *bool           `json:"default_space_age"`
-	DefaultPortalSort    string          `json:"default_portal_sort"` // "downloads", "updated", "score", "name"
+	DefaultSpaceAge      *bool             `json:"default_space_age"`
+	DefaultIsolatedSaves *bool             `json:"default_isolated_saves"` // Give new packs isolated saves (Steam Cloud-safe via --config, default: false)
+	DefaultPortalSort    string            `json:"default_portal_sort"`    // "downloads", "updated", "score", "name"
 	AutoResolveDeps      *bool             `json:"auto_resolve_deps"`
 	Retention            RetentionConfig   `json:"retention"`
 	Compression          CompressionConfig `json:"compression"`
@@ -266,6 +267,10 @@ func (c *Config) IsAutoSyncSettingsBack() bool {
 
 func (c *Config) IsDefaultSpaceAge() bool {
 	return c.DefaultSpaceAge == nil || *c.DefaultSpaceAge
+}
+
+func (c *Config) IsDefaultIsolatedSaves() bool {
+	return c.DefaultIsolatedSaves != nil && *c.DefaultIsolatedSaves
 }
 
 func (c *Config) IsAutoResolveDeps() bool {
@@ -344,6 +349,7 @@ func Default() (*Config, error) {
 		AutoBackupOnActivate: boolPtr(true),
 		AutoSyncSettingsBack: boolPtr(true),
 		DefaultSpaceAge:      boolPtr(true),
+		DefaultIsolatedSaves: boolPtr(false),
 		DefaultPortalSort:    "downloads",
 		AutoResolveDeps:      boolPtr(true),
 		Keybinds:             DefaultKeybinds(),
@@ -416,6 +422,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.DefaultSpaceAge == nil {
 		cfg.DefaultSpaceAge = boolPtr(true)
+	}
+	if cfg.DefaultIsolatedSaves == nil {
+		cfg.DefaultIsolatedSaves = boolPtr(false)
 	}
 	if cfg.AutoResolveDeps == nil {
 		cfg.AutoResolveDeps = boolPtr(true)

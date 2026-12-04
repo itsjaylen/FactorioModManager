@@ -162,9 +162,16 @@ func (m *Manager) CreatePack(name, factorioVersion, description string, enableSp
 		Name:            name,
 		Description:     description,
 		FactorioVersion: factorioVersion,
+		IsolatedSaves:   m.Config.IsDefaultIsolatedSaves(),
 		CreatedAt:       now,
 		UpdatedAt:       now,
 		Mods:            initialMods,
+	}
+
+	if manifest.IsolatedSaves {
+		if _, err := m.PrepareIsolatedInstance(id); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := m.saveManifest(manifest); err != nil {
@@ -250,6 +257,7 @@ func (m *Manager) ListPacks() ([]PackSummary, error) {
 			LocalMods:       localCount,
 			HasSettings:     hasSettings,
 			SettingsSize:    settingsSize,
+			IsolatedSaves:   mf.IsolatedSaves,
 			IsActive:        m.Config.ActivePack == mf.ID,
 			UpdatedAt:       mf.UpdatedAt,
 		})
@@ -383,6 +391,7 @@ func (m *Manager) LoadAndReconcile(packID string) (*Manifest, []string, error) {
 			SHA1:            existing.SHA1,
 			Dependencies:    []string(dm.Info.Dependencies),
 			MissingFile:     false,
+			Pinned:          existing.Pinned,
 		}
 
 		if !exists || existing.Version != updated.Version || existing.FileName != updated.FileName ||
@@ -817,8 +826,51 @@ func (m *Manager) CheckPack(packID string) (*resolver.CheckReport, []string, err
 	return report, warnings, nil
 }
 
+// SetModPinned locks or unlocks a mod's version so `pack update` skips pinned mods.
+func (m *Manager) SetModPinned(packID, modName string, pinned bool) (*ModEntry, error) {
+	mf, _, err := m.LoadAndReconcile(packID)
+	if err != nil {
+		return nil, err
+	}
+	entry, ok := mf.Mods[modName]
+	if !ok {
+		return nil, fmt.Errorf("mod %q not found in pack %q", modName, packID)
+	}
+	if entry.Source == SourceBuiltin {
+		return nil, fmt.Errorf("built-in Factorio mod %q cannot be pinned", modName)
+	}
+	entry.Pinned = pinned
+	mf.Mods[modName] = entry
+	if err := m.saveManifest(mf); err != nil {
+		return nil, err
+	}
+	return &entry, nil
+}
+
+// ToggleModPin toggles a mod's version-pin state and returns the new state.
+func (m *Manager) ToggleModPin(packID, modName string) (bool, error) {
+	mf, _, err := m.LoadAndReconcile(packID)
+	if err != nil {
+		return false, err
+	}
+	entry, ok := mf.Mods[modName]
+	if !ok {
+		return false, fmt.Errorf("mod %q not found in pack %q", modName, packID)
+	}
+	if entry.Source == SourceBuiltin {
+		return false, fmt.Errorf("built-in Factorio mod %q cannot be pinned", modName)
+	}
+	entry.Pinned = !entry.Pinned
+	mf.Mods[modName] = entry
+	if err := m.saveManifest(mf); err != nil {
+		return false, err
+	}
+	return entry.Pinned, nil
+}
+
 // InstallMods resolves dependencies and concurrently installs one or more portal mods into a pack,
 // checking the shared Mod Cache Pool first before downloading anything over the network.
+// Supports "modname@version" syntax (which installs that exact version and pins it).
 func (m *Manager) InstallMods(
 	ctx context.Context,
 	packID string,
@@ -834,6 +886,27 @@ func (m *Manager) InstallMods(
 	if err != nil {
 		return nil, err
 	}
+
+	// Parse any "modname@version" specs and copy pinnedVersions safely.
+	cleanNames := make([]string, 0, len(modNames))
+	explicitPins := make(map[string]bool)
+	pinMap := make(map[string]string, len(pinnedVersions))
+	for k, v := range pinnedVersions {
+		pinMap[k] = v
+	}
+	for _, raw := range modNames {
+		if idx := strings.Index(raw, "@"); idx > 0 && idx < len(raw)-1 {
+			name := strings.TrimSpace(raw[:idx])
+			ver := strings.TrimSpace(raw[idx+1:])
+			cleanNames = append(cleanNames, name)
+			pinMap[name] = ver
+			explicitPins[name] = true
+		} else {
+			cleanNames = append(cleanNames, strings.TrimSpace(raw))
+		}
+	}
+	modNames = cleanNames
+	pinnedVersions = pinMap
 
 	res := &InstallResult{Warnings: warnings}
 	installed := m.InstalledForResolver(mf)
@@ -979,6 +1052,14 @@ func (m *Manager) InstallMods(
 					return res, err
 				}
 			}
+		}
+	}
+
+	// Apply explicit pin flag for any mod requested with "modname@version" syntax.
+	for name := range explicitPins {
+		if e, ok := mf.Mods[name]; ok && e.Source != SourceBuiltin {
+			e.Pinned = true
+			mf.Mods[name] = e
 		}
 	}
 
@@ -1274,24 +1355,53 @@ func (m *Manager) CheckUpdates(ctx context.Context, packID string, forceRefresh 
 		}
 
 		if factorio.CompareVersionStrings(best.Version, entry.Version) > 0 {
-			statuses = append(statuses, UpdateStatus{
-				ModName:        name,
-				Source:         SourcePortal,
-				CurrentVersion: entry.Version,
-				LatestVersion:  best.Version,
-				HasUpdate:      true,
-				Status:         "update_available",
-				Message:        fmt.Sprintf("%s -> %s", entry.Version, best.Version),
-			})
+			rawChangelog := fr.Mod.Changelog
+			if rawChangelog == "" {
+				if fullMod, ferr := m.Portal.GetModFull(ctx, name, false); ferr == nil && fullMod != nil {
+					rawChangelog = fullMod.Changelog
+				}
+			}
+			chg := portal.ExtractChangelogSince(rawChangelog, entry.Version, 5)
+			if entry.Pinned {
+				statuses = append(statuses, UpdateStatus{
+					ModName:        name,
+					Source:         SourcePortal,
+					CurrentVersion: entry.Version,
+					LatestVersion:  best.Version,
+					HasUpdate:      false,
+					Pinned:         true,
+					Status:         "pinned",
+					Message:        fmt.Sprintf("Pinned at %s (latest: %s)", entry.Version, best.Version),
+					Changelog:      chg,
+				})
+			} else {
+				statuses = append(statuses, UpdateStatus{
+					ModName:        name,
+					Source:         SourcePortal,
+					CurrentVersion: entry.Version,
+					LatestVersion:  best.Version,
+					HasUpdate:      true,
+					Status:         "update_available",
+					Message:        fmt.Sprintf("%s -> %s", entry.Version, best.Version),
+					Changelog:      chg,
+				})
+			}
 		} else {
+			status := "up_to_date"
+			msg := "Up to date"
+			if entry.Pinned {
+				status = "pinned"
+				msg = fmt.Sprintf("Pinned at %s (up to date)", entry.Version)
+			}
 			statuses = append(statuses, UpdateStatus{
 				ModName:        name,
 				Source:         entry.Source,
 				CurrentVersion: entry.Version,
 				LatestVersion:  best.Version,
 				HasUpdate:      false,
-				Status:         "up_to_date",
-				Message:        "Up to date",
+				Pinned:         entry.Pinned,
+				Status:         status,
+				Message:        msg,
 			})
 		}
 	}
@@ -1686,6 +1796,8 @@ func (m *Manager) ActivatePack(packID string) (backupPath string, err error) {
 }
 
 // LaunchPack starts Factorio directly with --mod-directory pointing at this pack's isolated mods/ folder.
+// If the pack has IsolatedSaves enabled, also passes --config <pack>/instance/config.ini so saves
+// are isolated per pack without ever touching ~/.factorio/saves (100% Steam Cloud-safe!).
 func (m *Manager) LaunchPack(packID string, extraArgs []string) (*exec.Cmd, error) {
 	mf, _, err := m.LoadAndReconcile(packID)
 	if err != nil {
@@ -1698,7 +1810,16 @@ func (m *Manager) LaunchPack(packID string, extraArgs []string) (*exec.Cmd, erro
 	if _, err := os.Stat(bin); err != nil {
 		return nil, fmt.Errorf("Factorio binary %q not accessible: %w", bin, err)
 	}
-	args := append([]string{"--mod-directory", m.PackModsDir(mf.ID)}, extraArgs...)
+	args := make([]string, 0, len(extraArgs)+4)
+	if mf.IsolatedSaves {
+		cfgIni, err := m.PrepareIsolatedInstance(mf.ID)
+		if err != nil {
+			return nil, fmt.Errorf("prepare isolated saves instance: %w", err)
+		}
+		args = append(args, "--config", cfgIni)
+	}
+	args = append(args, "--mod-directory", m.PackModsDir(mf.ID))
+	args = append(args, extraArgs...)
 	cmd := exec.Command(bin, args...)
 	if err := cmd.Start(); err != nil {
 		return nil, err

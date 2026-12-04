@@ -21,6 +21,7 @@ type KeybindsConfig struct {
 	TabPortal    []string `json:"tab_portal,omitempty"`
 	TabHealth    []string `json:"tab_health,omitempty"`
 	TabSettings  []string `json:"tab_settings,omitempty"`
+	TabDeps      []string `json:"tab_deps,omitempty"`
 
 	// Navigation & Filter
 	Up     []string `json:"up,omitempty"`
@@ -38,6 +39,7 @@ type KeybindsConfig struct {
 	LaunchPack   []string `json:"launch_pack,omitempty"`
 	DeletePack   []string `json:"delete_pack,omitempty"`
 	SnapshotPack []string `json:"snapshot_pack,omitempty"`
+	PoolManager  []string `json:"pool_manager,omitempty"`
 	Refresh      []string `json:"refresh,omitempty"`
 
 	// Installed Mods tab
@@ -45,6 +47,8 @@ type KeybindsConfig struct {
 	AddLocal    []string `json:"add_local,omitempty"`
 	UpdateMods  []string `json:"update_mods,omitempty"`
 	FixDeps     []string `json:"fix_deps,omitempty"`
+	PinMod      []string `json:"pin_mod,omitempty"`
+	WhyMod      []string `json:"why_mod,omitempty"`
 	RollbackMod []string `json:"rollback_mod,omitempty"`
 	RemoveMod   []string `json:"remove_mod,omitempty"`
 
@@ -71,6 +75,7 @@ func DefaultKeybinds() KeybindsConfig {
 		TabPortal:    []string{"2"},
 		TabHealth:    []string{"3"},
 		TabSettings:  []string{"4"},
+		TabDeps:      []string{"5"},
 
 		Up:     []string{"k", "up"},
 		Down:   []string{"j", "down"},
@@ -86,12 +91,15 @@ func DefaultKeybinds() KeybindsConfig {
 		LaunchPack:   []string{"L"},
 		DeletePack:   []string{"d", "x"},
 		SnapshotPack: []string{"s"},
+		PoolManager:  []string{"P"},
 		Refresh:      []string{"r"},
 
 		ToggleMod:   []string{" ", "enter"},
 		AddLocal:    []string{"a"},
 		UpdateMods:  []string{"u"},
 		FixDeps:     []string{"f"},
+		PinMod:      []string{"p"},
+		WhyMod:      []string{"w"},
 		RollbackMod: []string{"b"},
 		RemoveMod:   []string{"d", "x"},
 
@@ -122,6 +130,7 @@ func (k *KeybindsConfig) MergeDefaults() {
 	fill(&k.TabPortal, def.TabPortal)
 	fill(&k.TabHealth, def.TabHealth)
 	fill(&k.TabSettings, def.TabSettings)
+	fill(&k.TabDeps, def.TabDeps)
 
 	fill(&k.Up, def.Up)
 	fill(&k.Down, def.Down)
@@ -137,12 +146,15 @@ func (k *KeybindsConfig) MergeDefaults() {
 	fill(&k.LaunchPack, def.LaunchPack)
 	fill(&k.DeletePack, def.DeletePack)
 	fill(&k.SnapshotPack, def.SnapshotPack)
+	fill(&k.PoolManager, def.PoolManager)
 	fill(&k.Refresh, def.Refresh)
 
 	fill(&k.ToggleMod, def.ToggleMod)
 	fill(&k.AddLocal, def.AddLocal)
 	fill(&k.UpdateMods, def.UpdateMods)
 	fill(&k.FixDeps, def.FixDeps)
+	fill(&k.PinMod, def.PinMod)
+	fill(&k.WhyMod, def.WhyMod)
 	fill(&k.RollbackMod, def.RollbackMod)
 	fill(&k.RemoveMod, def.RemoveMod)
 
@@ -204,6 +216,7 @@ func (k *KeybindsConfig) fieldMap() map[string]*[]string {
 		"tab_portal":    &k.TabPortal,
 		"tab_health":    &k.TabHealth,
 		"tab_settings":  &k.TabSettings,
+		"tab_deps":      &k.TabDeps,
 		"up":            &k.Up,
 		"down":          &k.Down,
 		"left":          &k.Left,
@@ -217,11 +230,14 @@ func (k *KeybindsConfig) fieldMap() map[string]*[]string {
 		"launch_pack":   &k.LaunchPack,
 		"delete_pack":   &k.DeletePack,
 		"snapshot_pack": &k.SnapshotPack,
+		"pool_manager":  &k.PoolManager,
 		"refresh":       &k.Refresh,
 		"toggle_mod":    &k.ToggleMod,
 		"add_local":     &k.AddLocal,
 		"update_mods":   &k.UpdateMods,
 		"fix_deps":      &k.FixDeps,
+		"pin_mod":       &k.PinMod,
+		"why_mod":       &k.WhyMod,
 		"rollback_mod":  &k.RollbackMod,
 		"remove_mod":    &k.RemoveMod,
 		"install_mod":   &k.InstallMod,

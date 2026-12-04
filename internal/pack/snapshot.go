@@ -21,6 +21,25 @@ func (m *Manager) SnapshotsDir(packID string) string {
 	return filepath.Join(m.PackDir(packID), "snapshots")
 }
 
+// SnapshotDir returns the directory for a specific snapshot ID.
+func (m *Manager) SnapshotDir(packID, snapshotID string) string {
+	return filepath.Join(m.SnapshotsDir(packID), snapshotID)
+}
+
+// LoadSnapshot reads a snapshot's metadata and manifest from disk.
+func (m *Manager) LoadSnapshot(packID, snapshotID string) (*Snapshot, error) {
+	id := SanitizeID(packID)
+	raw, err := os.ReadFile(filepath.Join(m.SnapshotDir(id, snapshotID), "snapshot.json"))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot %q not found in pack %q", snapshotID, id)
+	}
+	var snap Snapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return nil, fmt.Errorf("parse snapshot %q: %w", snapshotID, err)
+	}
+	return &snap, nil
+}
+
 // CreateSnapshot creates a deduplicated point-in-time snapshot of a modpack.
 func (m *Manager) CreateSnapshot(packID, label string) (*Snapshot, error) {
 	return m.CreateSnapshotWithProgress(packID, label, nil)

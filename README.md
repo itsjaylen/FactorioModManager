@@ -251,6 +251,7 @@ Or edit `config.json` directly — you only need to include the fields/keybinds 
 | `auto_backup_on_activate` | `auto-backup` | `true` | Automatically back up an existing non-FMM Factorio `mods/` directory before activating a pack. |
 | `auto_sync_settings_back` | `auto-sync-settings` | `true` | In `copy` link mode, copy edited `mod-settings.dat` back from Factorio's live `mods/` before switching packs. |
 | `default_space_age` | `default-space-age` | `true` | Enable Space Age DLC built-ins (`space-age`, `quality`, `elevated-rails`) by default on newly created packs. |
+| `default_isolated_saves` | `default-isolated-saves` | `false` | Give newly created packs an isolated `saves/` folder via `--config` on launch (never touches `~/.factorio/saves`, so Steam Cloud Sync stays 100% safe). |
 | `default_portal_sort` | `default-portal-sort` | `"downloads"` | Default sort order in the Portal browser: `downloads`, `updated`, `score`, or `name`. |
 | `auto_resolve_deps` | `auto-resolve-deps` | `true` | Automatically resolve and install transitive dependencies when installing mods. |
 
@@ -282,10 +283,10 @@ Or edit `config.json` directly — you only need to include the fields/keybinds 
 #### TUI Keybind Actions (`settings.keybinds.*` / `programs.fmm.keybinds.*`)
 
 Each action accepts an array of key strings (e.g. `["q", "ctrl+c"]`, `[" ", "enter"]`; `"space"` is accepted as an alias for `" "`):
-- **Global**: `quit` (`q`, `ctrl+c`), `help` (`?`), `switch_pane` (`tab`), `tab_prev` (`[`), `tab_next` (`]`), `tab_installed` (`1`), `tab_portal` (`2`), `tab_health` (`3`), `tab_settings` (`4`)
+- **Global**: `quit` (`q`, `ctrl+c`), `help` (`?`), `switch_pane` (`tab`), `tab_prev` (`[`), `tab_next` (`]`), `tab_installed` (`1`), `tab_portal` (`2`), `tab_health` (`3`), `tab_settings` (`4`), `tab_deps` (`5`)
 - **Navigation**: `up` (`k`, `up`), `down` (`j`, `down`), `left` (`h`, `left`), `right` (`l`, `right`), `filter` (`/`)
-- **Packs Pane**: `new_pack` (`n`), `clone_pack` (`c`), `import` (`i`), `export` (`e`), `activate_pack` (`a`), `launch_pack` (`L`), `delete_pack` (`d`, `x`), `snapshot_pack` (`s`), `refresh` (`r`)
-- **Installed Mods Tab**: `toggle_mod` (` `, `enter`), `add_local` (`a`), `update_mods` (`u`), `fix_deps` (`f`), `rollback_mod` (`b`), `remove_mod` (`d`, `x`)
+- **Packs Pane**: `new_pack` (`n`), `clone_pack` (`c`), `import` (`i`), `export` (`e`), `activate_pack` (`a`), `launch_pack` (`L`), `delete_pack` (`d`, `x`), `snapshot_pack` (`s`), `pool_manager` (`P`), `refresh` (`r`)
+- **Installed Mods Tab**: `toggle_mod` (` `, `enter`), `pin_mod` (`p`), `why_mod` (`w`), `add_local` (`a`), `update_mods` (`u`), `fix_deps` (`f`), `rollback_mod` (`b`), `remove_mod` (`d`, `x`)
 - **Portal Browser Tab**: `install_mod` (`enter`, `i`), `sync_portal` (`S`), `cycle_sort` (`s`)
 - **Settings Tab**: `edit_setting` (` `, `enter`), `cycle_scope` (`s`), `reset_setting` (`d`, `x`)
 
@@ -309,7 +310,34 @@ Each pack is completely isolated in `<data_dir>/packs/<id>/mods/` with its own `
 ```bash
 # Create a fresh pack (auto-detects your installed Factorio version, e.g. 2.1)
 fmm pack create "Space Age Mega" --space-age
+fmm pack create "Pyanodons" --isolated-saves   # Steam Cloud-safe isolated saves/ via --config on launch
 fmm pack create "Vanilla QoL" --version 2.1 --space-age=false --desc "Light QoL only"
+
+# Toggle Steam Cloud-safe isolated saves on an existing pack (never touches ~/.factorio/saves!)
+fmm pack set-isolated-saves main true
+fmm pack saves main
+
+# Diff mods & mod-settings.dat between two packs or against a snapshot
+fmm pack diff main experimental
+fmm snapshot diff main <snapshot-id>
+
+# Sync an existing pack to match a friend's / server's save file (auto-snapshots first)
+fmm pack sync-save main ~/Downloads/coop-factory.zip --exact --pin
+
+# Pin/unpin exact mod versions (skipped by `pack update`), inspect dep tree, and preview changelogs
+fmm mod install main flib@0.14.0
+fmm mod pin main flib
+fmm mod unpin main flib
+fmm mod tree main                 # Smart summary for large (400-mod) packs; compact tree for small packs
+fmm mod tree main --orphans       # Suspected stray/unused library or graphics mods nothing requires
+fmm mod tree main --standalone    # Standalone mods (0 non-builtin deps & 0 dependents)
+fmm mod tree main --roots         # Top-level mods nothing depends on
+fmm mod tree main --shared        # Most-depended-on shared libraries (e.g. flib ↑42)
+fmm mod tree main --html deps.html # Self-contained offline interactive browser dependency graph!
+fmm mod tree main --dot deps.dot  # Graphviz DOT graph (`dot -Tsvg deps.dot -o deps.svg`)
+fmm mod why main flib             # Trace full dependency chains explaining why a mod is installed
+fmm pack update main --check --changelog
+fmm portal changelog flib --since 0.14.0
 
 # Import your existing Factorio mods/ folder (auto-detects version from mods, pools zips, keeps mod-settings.dat & local mods!)
 fmm pack import-dir main
