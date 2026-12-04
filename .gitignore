@@ -1,3 +1,6 @@
 /fmm
+/fmm-desktop
 *.fmmpack.zip
 *.fmmpack.json
+web/node_modules/
+web/.svelte-kit/

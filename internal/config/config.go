@@ -219,26 +219,190 @@ func (c *CompressionConfig) applyDefaults() {
 	}
 }
 
+// WebConfig controls the optional built-in localhost Web UI (`fmm web`) and shared UI preferences.
+type WebConfig struct {
+	Addr             string `json:"addr,omitempty"`               // Default listen address (default: "127.0.0.1:4777")
+	OpenBrowser      *bool  `json:"open_browser"`                 // Auto-open browser when launching `fmm web` (default: true)
+	CacheThumbnails  *bool  `json:"cache_thumbnails"`             // Cache Mod Portal thumbnail images locally on disk (default: true)
+	ShowThumbnails   *bool  `json:"show_thumbnails"`              // Render mod thumbnail images in the UI (default: true)
+	ThumbnailCacheMB int    `json:"thumbnail_cache_mb,omitempty"` // Soft disk budget for cached thumbnails in MiB (default: 150)
+	Compact          *bool  `json:"compact"`                      // Compact mod list density (default: false)
+	UIScale          int    `json:"ui_scale,omitempty"`           // UI scale percentage 75-130 (default: 100)
+}
+
+func (w *WebConfig) EffectiveAddr() string {
+	if w == nil || strings.TrimSpace(w.Addr) == "" {
+		return "127.0.0.1:4777"
+	}
+	return strings.TrimSpace(w.Addr)
+}
+
+func (w *WebConfig) IsOpenBrowser() bool {
+	return w == nil || w.OpenBrowser == nil || *w.OpenBrowser
+}
+
+func (w *WebConfig) IsCacheThumbnails() bool {
+	return w == nil || w.CacheThumbnails == nil || *w.CacheThumbnails
+}
+
+func (w *WebConfig) IsShowThumbnails() bool {
+	return w == nil || w.ShowThumbnails == nil || *w.ShowThumbnails
+}
+
+func (w *WebConfig) IsCompact() bool {
+	return w != nil && w.Compact != nil && *w.Compact
+}
+
+func (w *WebConfig) EffectiveUIScale() int {
+	if w == nil || w.UIScale <= 0 {
+		return 100
+	}
+	if w.UIScale < 75 {
+		return 75
+	}
+	if w.UIScale > 130 {
+		return 130
+	}
+	return w.UIScale
+}
+
+func (w *WebConfig) EffectiveThumbnailCacheMB() int {
+	if w == nil || w.ThumbnailCacheMB <= 0 {
+		return 150
+	}
+	return w.ThumbnailCacheMB
+}
+
+func (w *WebConfig) EffectiveThumbnailCacheBytes() int64 {
+	return int64(w.EffectiveThumbnailCacheMB()) * 1024 * 1024
+}
+
+func (w *WebConfig) applyDefaults() {
+	if strings.TrimSpace(w.Addr) == "" {
+		w.Addr = "127.0.0.1:4777"
+	}
+	if w.OpenBrowser == nil {
+		w.OpenBrowser = boolPtr(true)
+	}
+	if w.CacheThumbnails == nil {
+		w.CacheThumbnails = boolPtr(true)
+	}
+	if w.ShowThumbnails == nil {
+		w.ShowThumbnails = boolPtr(true)
+	}
+	if w.ThumbnailCacheMB <= 0 {
+		w.ThumbnailCacheMB = 150
+	}
+	if w.Compact == nil {
+		w.Compact = boolPtr(false)
+	}
+	if w.UIScale <= 0 {
+		w.UIScale = 100
+	}
+}
+
+// DesktopConfig controls the optional native Wails desktop window (`fmm-desktop`).
+// Fully declarative in ~/.config/fmm/config.json and NixOS Home Manager.
+type DesktopConfig struct {
+	Width             int    `json:"width,omitempty"`          // Initial window width (default: 1120)
+	Height            int    `json:"height,omitempty"`         // Initial window height (default: 720)
+	StartState        string `json:"start_state,omitempty"`    // "normal", "maximised", or "fullscreen" (default: "normal")
+	Frameless         *bool  `json:"frameless"`                // Hide OS window titlebar/borders (default: false)
+	DisableDMABUF     *bool  `json:"disable_dmabuf_renderer"`  // Set WEBKIT_DISABLE_DMABUF_RENDERER=1 on Linux Wayland (default: true)
+	ClearWaylandHints *bool  `json:"clear_wayland_hints"`      // Clear GTK max-size hints so tiling/fullscreen fills edge-to-edge (default: true)
+	DebugInspector    *bool  `json:"debug_inspector"`          // Open WebKit DevTools inspector on startup (default: false)
+}
+
+func (d *DesktopConfig) EffectiveWidth() int {
+	if d == nil || d.Width < 400 {
+		return 1120
+	}
+	return d.Width
+}
+
+func (d *DesktopConfig) EffectiveHeight() int {
+	if d == nil || d.Height < 300 {
+		return 720
+	}
+	return d.Height
+}
+
+func (d *DesktopConfig) EffectiveStartState() string {
+	if d == nil {
+		return "normal"
+	}
+	switch strings.ToLower(strings.TrimSpace(d.StartState)) {
+	case "maximised", "maximized":
+		return "maximised"
+	case "fullscreen":
+		return "fullscreen"
+	default:
+		return "normal"
+	}
+}
+
+func (d *DesktopConfig) IsFrameless() bool {
+	return d != nil && d.Frameless != nil && *d.Frameless
+}
+
+func (d *DesktopConfig) IsDisableDMABUF() bool {
+	return d == nil || d.DisableDMABUF == nil || *d.DisableDMABUF
+}
+
+func (d *DesktopConfig) IsClearWaylandHints() bool {
+	return d == nil || d.ClearWaylandHints == nil || *d.ClearWaylandHints
+}
+
+func (d *DesktopConfig) IsDebugInspector() bool {
+	return d != nil && d.DebugInspector != nil && *d.DebugInspector
+}
+
+func (d *DesktopConfig) applyDefaults() {
+	if d.Width < 400 {
+		d.Width = 1120
+	}
+	if d.Height < 300 {
+		d.Height = 720
+	}
+	d.StartState = d.EffectiveStartState()
+	if d.Frameless == nil {
+		d.Frameless = boolPtr(false)
+	}
+	if d.DisableDMABUF == nil {
+		d.DisableDMABUF = boolPtr(true)
+	}
+	if d.ClearWaylandHints == nil {
+		d.ClearWaylandHints = boolPtr(true)
+	}
+	if d.DebugInspector == nil {
+		d.DebugInspector = boolPtr(false)
+	}
+}
+
 // Config holds declarative user and application configuration for FMM (~/.config/fmm/config.json).
 // Works seamlessly both as a normal editable file and as a read-only NixOS Home Manager symlink!
 type Config struct {
-	DataDir              string          `json:"data_dir"`
-	FactorioDataDir      string          `json:"factorio_data_dir"`
-	FactorioBinary       string          `json:"factorio_binary"`
-	FactorioVersion      string          `json:"factorio_version"`
-	Username             string          `json:"username,omitempty"`
-	Token                string          `json:"token,omitempty"`
-	CacheTTLHours        int             `json:"cache_ttl_hours"`
-	LinkMode             string          `json:"link_mode"` // "auto", "symlink", "hardlink", "reflink", "copy"
-	Concurrency          int             `json:"concurrency"`
-	AutoBackupOnActivate *bool           `json:"auto_backup_on_activate"`
-	AutoSyncSettingsBack *bool           `json:"auto_sync_settings_back"`
+	DataDir              string            `json:"data_dir"`
+	FactorioDataDir      string            `json:"factorio_data_dir"`
+	FactorioBinary       string            `json:"factorio_binary"`
+	FactorioVersion      string            `json:"factorio_version"`
+	Username             string            `json:"username,omitempty"`
+	Token                string            `json:"token,omitempty"`
+	CacheTTLHours         int               `json:"cache_ttl_hours"`
+	AutoSyncCatalog       *bool             `json:"auto_sync_catalog"`                  // Auto-sync Mod Portal SQLite catalog on startup when empty/stale (default: true)
+	AutoSyncIntervalHours int               `json:"auto_sync_interval_hours,omitempty"` // Optional periodic background sync interval in hours for web/desktop (0 = startup check only)
+	LinkMode              string            `json:"link_mode"`                          // "auto", "symlink", "hardlink", "reflink", "copy"
+	Concurrency          int               `json:"concurrency"`
+	AutoBackupOnActivate *bool             `json:"auto_backup_on_activate"`
+	AutoSyncSettingsBack *bool             `json:"auto_sync_settings_back"`
 	DefaultSpaceAge      *bool             `json:"default_space_age"`
 	DefaultIsolatedSaves *bool             `json:"default_isolated_saves"` // Give new packs isolated saves (Steam Cloud-safe via --config, default: false)
 	DefaultPortalSort    string            `json:"default_portal_sort"`    // "downloads", "updated", "score", "name"
 	AutoResolveDeps      *bool             `json:"auto_resolve_deps"`
 	Retention            RetentionConfig   `json:"retention"`
 	Compression          CompressionConfig `json:"compression"`
+	Web                  WebConfig         `json:"web"`
+	Desktop              DesktopConfig     `json:"desktop"`
 	Keybinds             KeybindsConfig    `json:"keybinds"`
 
 	// Runtime state (persisted in <DataDir>/state.json so read-only Nix configs never fail on activate!).
@@ -275,6 +439,17 @@ func (c *Config) IsDefaultIsolatedSaves() bool {
 
 func (c *Config) IsAutoResolveDeps() bool {
 	return c.AutoResolveDeps == nil || *c.AutoResolveDeps
+}
+
+func (c *Config) IsAutoSyncCatalog() bool {
+	return c.AutoSyncCatalog == nil || *c.AutoSyncCatalog
+}
+
+func (c *Config) EffectiveAutoSyncInterval() time.Duration {
+	if c == nil || c.AutoSyncIntervalHours <= 0 {
+		return 0
+	}
+	return time.Duration(c.AutoSyncIntervalHours) * time.Hour
 }
 
 // DefaultConfigDir returns the config directory path (~/.config/fmm or OS equivalent).
@@ -343,8 +518,10 @@ func Default() (*Config, error) {
 		FactorioDataDir:      facData,
 		FactorioBinary:       facBin,
 		FactorioVersion:      facVer,
-		CacheTTLHours:        24,
-		LinkMode:             "auto",
+		CacheTTLHours:         24,
+		AutoSyncCatalog:       boolPtr(true),
+		AutoSyncIntervalHours: 0,
+		LinkMode:              "auto",
 		Concurrency:          6,
 		AutoBackupOnActivate: boolPtr(true),
 		AutoSyncSettingsBack: boolPtr(true),
@@ -356,6 +533,8 @@ func Default() (*Config, error) {
 	}
 	cfg.Retention.applyDefaults()
 	cfg.Compression.applyDefaults()
+	cfg.Web.applyDefaults()
+	cfg.Desktop.applyDefaults()
 	return cfg, nil
 }
 
@@ -405,6 +584,12 @@ func Load() (*Config, error) {
 	if cfg.CacheTTLHours <= 0 {
 		cfg.CacheTTLHours = 24
 	}
+	if cfg.AutoSyncCatalog == nil {
+		cfg.AutoSyncCatalog = boolPtr(true)
+	}
+	if cfg.AutoSyncIntervalHours < 0 {
+		cfg.AutoSyncIntervalHours = 0
+	}
 	if cfg.LinkMode == "" {
 		cfg.LinkMode = "auto"
 	}
@@ -431,6 +616,8 @@ func Load() (*Config, error) {
 	}
 	cfg.Retention.applyDefaults()
 	cfg.Compression.applyDefaults()
+	cfg.Web.applyDefaults()
+	cfg.Desktop.applyDefaults()
 	cfg.Keybinds.MergeDefaults()
 
 	// Load mutable runtime state (e.g. ActivePack) from <DataDir>/state.json.
@@ -514,6 +701,15 @@ func isReadOnlyNixLink(path string) bool {
 	return strings.HasPrefix(target, "/nix/store/")
 }
 
+// IsNixManaged reports whether config.json is a read-only symlink into /nix/store.
+func (c *Config) IsNixManaged() bool {
+	path, err := ConfigFilePath()
+	if err != nil {
+		return false
+	}
+	return isReadOnlyNixLink(path)
+}
+
 // EnsureDirs creates the application data directories.
 func (c *Config) EnsureDirs() error {
 	dirs := []string{
@@ -543,6 +739,11 @@ func (c *Config) PoolDir() string {
 // DownloadsDir returns the legacy/secondary download cache directory.
 func (c *Config) DownloadsDir() string {
 	return filepath.Join(c.DataDir, "downloads")
+}
+
+// ThumbnailsDir returns the local disk cache directory for Mod Portal thumbnail images.
+func (c *Config) ThumbnailsDir() string {
+	return filepath.Join(c.DataDir, "thumbnails")
 }
 
 // CacheDBPath returns the path to the SQLite API cache database.

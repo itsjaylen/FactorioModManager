@@ -363,6 +363,124 @@ func (c *Cache) Clear(ctx context.Context) error {
 	return err
 }
 
+// CatalogMeta holds lightweight cached metadata for a mod from the local SQLite catalog/detail cache.
+type CatalogMeta struct {
+	Thumbnail string `json:"thumbnail,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Category  string `json:"category,omitempty"`
+}
+
+// GetCatalogMeta batch-resolves cached thumbnail paths, summaries, and categories
+// for the given mod names using ONLY the local SQLite database (zero API calls).
+func (c *Cache) GetCatalogMeta(ctx context.Context, names []string) map[string]CatalogMeta {
+	out := make(map[string]CatalogMeta)
+	if c == nil || c.db == nil || len(names) == 0 {
+		return out
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	type metaJSON struct {
+		Thumbnail string `json:"thumbnail"`
+		Summary   string `json:"summary"`
+		Category  string `json:"category"`
+	}
+
+	const chunkSize = 400
+	for start := 0; start < len(names); start += chunkSize {
+		end := start + chunkSize
+		if end > len(names) {
+			end = len(names)
+		}
+		chunk := names[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, n := range chunk {
+			args[i] = n
+		}
+
+		// 1. Check catalog table first
+		rows, err := c.db.QueryContext(ctx, `SELECT name, summary, category, raw_json FROM mods WHERE name IN (`+placeholders+`)`, args...)
+		if err == nil {
+			for rows.Next() {
+				var name, summary, category, raw string
+				if rows.Scan(&name, &summary, &category, &raw) == nil {
+					var m metaJSON
+					if raw != "" {
+						_ = json.Unmarshal([]byte(raw), &m)
+					}
+					if summary != "" {
+						m.Summary = summary
+					}
+					if category != "" {
+						m.Category = category
+					}
+					if m.Thumbnail != "" || m.Summary != "" || m.Category != "" {
+						out[name] = CatalogMeta{
+							Thumbnail: m.Thumbnail,
+							Summary:   m.Summary,
+							Category:  m.Category,
+						}
+					}
+				}
+			}
+			_ = rows.Close()
+		}
+
+		// 2. Fill any remaining hits from mod_details
+		var missing []any
+		for _, n := range chunk {
+			if cur, ok := out[n]; !ok || (cur.Thumbnail == "" && cur.Summary == "") {
+				missing = append(missing, n)
+			}
+		}
+		if len(missing) > 0 {
+			mp := strings.Repeat("?,", len(missing))
+			mp = mp[:len(mp)-1]
+			drows, derr := c.db.QueryContext(ctx, `SELECT name, full_json FROM mod_details WHERE not_found = 0 AND full_json != '' AND name IN (`+mp+`)`, missing...)
+			if derr == nil {
+				for drows.Next() {
+					var name, raw string
+					if drows.Scan(&name, &raw) == nil && raw != "" {
+						var m metaJSON
+						if json.Unmarshal([]byte(raw), &m) == nil {
+							cur := out[name]
+							if cur.Thumbnail == "" {
+								cur.Thumbnail = m.Thumbnail
+							}
+							if cur.Summary == "" {
+								cur.Summary = m.Summary
+							}
+							if cur.Category == "" {
+								cur.Category = m.Category
+							}
+							if cur.Thumbnail != "" || cur.Summary != "" || cur.Category != "" {
+								out[name] = cur
+							}
+						}
+					}
+				}
+				_ = drows.Close()
+			}
+		}
+	}
+	return out
+}
+
+// GetThumbnails batch-resolves cached Factorio Mod Portal thumbnail paths (e.g. "/assets/...thumb.png")
+// for the given mod names from the local SQLite catalog and detail cache.
+func (c *Cache) GetThumbnails(ctx context.Context, names []string) map[string]string {
+	meta := c.GetCatalogMeta(ctx, names)
+	out := make(map[string]string, len(meta))
+	for k, v := range meta {
+		if v.Thumbnail != "" {
+			out[k] = v.Thumbnail
+		}
+	}
+	return out
+}
+
 // Service coordinates the Mod Portal Client with the local SQLite Cache.
 type Service struct {
 	Client   *Client

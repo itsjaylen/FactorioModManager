@@ -99,6 +99,9 @@ func NewRootCommand() *cobra.Command {
 		newCacheCmd(),
 		newConfigCmd(),
 	)
+	if webCmd := newWebCmd(); webCmd != nil {
+		root.AddCommand(webCmd)
+	}
 	return root
 }
 
@@ -1846,26 +1849,39 @@ func newCacheCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Last Sync:         never\n")
 			}
+			printThumbnailCacheStats(app.cfg)
 			return nil
 		},
 	}
 
+	var clearThumbsOnly, clearAll bool
 	clearCmd := &cobra.Command{
 		Use:   "clear",
-		Short: "Clear all cached Factorio Mod Portal API metadata",
+		Short: "Clear cached Factorio Mod Portal API metadata (and optionally cached thumbnails)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app, err := initApp()
 			if err != nil {
 				return err
 			}
 			defer app.Close()
-			if err := app.cache.Clear(context.Background()); err != nil {
-				return err
+			if !clearThumbsOnly {
+				if err := app.cache.Clear(context.Background()); err != nil {
+					return err
+				}
+				fmt.Println("Cleared SQLite API cache.")
 			}
-			fmt.Println("Cleared SQLite API cache.")
+			if clearThumbsOnly || (clearAll && webUIIncluded) {
+				rem, freed, err := clearThumbnailCache(app.cfg)
+				if err != nil {
+					return err
+				}
+				fmt.Printf("Cleared %d cached thumbnail image(s) (%s freed).\n", rem, formatBytes(freed))
+			}
 			return nil
 		},
 	}
+	clearCmd.Flags().BoolVar(&clearThumbsOnly, "thumbnails", false, "Clear only the local Web UI Mod Portal thumbnail image cache")
+	clearCmd.Flags().BoolVar(&clearAll, "all", false, "Clear both SQLite API metadata and cached Mod Portal thumbnail images")
 
 	cacheCmd.AddCommand(statsCmd, clearCmd)
 	return cacheCmd
@@ -1920,6 +1936,11 @@ func newConfigCmd() *cobra.Command {
 			}
 			fmt.Println()
 			fmt.Printf("Cache TTL (hours):       %d\n", app.cfg.CacheTTLHours)
+			if app.cfg.AutoSyncIntervalHours > 0 {
+				fmt.Printf("Auto Sync Catalog:       %v (startup + every %dh)\n", app.cfg.IsAutoSyncCatalog(), app.cfg.AutoSyncIntervalHours)
+			} else {
+				fmt.Printf("Auto Sync Catalog:       %v (startup check against %dh TTL)\n", app.cfg.IsAutoSyncCatalog(), app.cfg.CacheTTLHours)
+			}
 			fmt.Printf("Link Mode:               %s (auto|symlink|hardlink|reflink|copy)\n", app.cfg.LinkMode)
 			fmt.Printf("Workers:                 %d\n", app.cfg.WorkerCount())
 			fmt.Printf("Auto Backup on Activate: %v\n", app.cfg.IsAutoBackupOnActivate())
@@ -1946,6 +1967,15 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Auto Optimize on Ingest: %v\n", app.cfg.Compression.IsAutoOptimizeOnIngest())
 			fmt.Printf("Cold Version Dedup:      %v (auto after update: %v)\n", app.cfg.Compression.IsColdDedupEnabled(), app.cfg.Compression.IsAutoColdDedup())
 			fmt.Printf("Oxipng Binary:           %s\n", oxi)
+			fmt.Printf("Web UI Addr:             %s (open browser: %v)\n", app.cfg.Web.EffectiveAddr(), app.cfg.Web.IsOpenBrowser())
+			fmt.Printf("Web Show Thumbnails:     %v (compact: %v, ui_scale: %d%%)\n",
+				app.cfg.Web.IsShowThumbnails(), app.cfg.Web.IsCompact(), app.cfg.Web.EffectiveUIScale())
+			fmt.Printf("Web Cache Thumbnails:    %v (cap: %d MiB, dir: %s)\n",
+				app.cfg.Web.IsCacheThumbnails(), app.cfg.Web.EffectiveThumbnailCacheMB(), app.cfg.ThumbnailsDir())
+			fmt.Printf("Desktop Window:          %dx%d (%s, frameless: %v, dmabuf_off: %v, clear_wayland_hints: %v)\n",
+				app.cfg.Desktop.EffectiveWidth(), app.cfg.Desktop.EffectiveHeight(),
+				app.cfg.Desktop.EffectiveStartState(), app.cfg.Desktop.IsFrameless(),
+				app.cfg.Desktop.IsDisableDMABUF(), app.cfg.Desktop.IsClearWaylandHints())
 			fmt.Printf("Active Pack:             %s\n", app.cfg.ActivePack)
 			if creds.Username != "" {
 				fmt.Printf("Credentials:             %s (from %s)\n", creds.Username, creds.Source)
@@ -1967,6 +1997,8 @@ Available keys:
   data-dir                 FMM data directory (packs, pool, cache.db)
   username / token         Factorio Mod Portal credentials
   cache-ttl-hours          API cache TTL in hours
+  auto-sync-catalog        true/false: auto-sync Mod Portal catalog on startup when empty/stale
+  auto-sync-interval-hours periodic background sync interval in hours for web/desktop (0 = startup only)
   link-mode                auto, symlink, hardlink, reflink, or copy
   workers                  Concurrent worker count (1-32)
   auto-backup              true/false: back up existing Factorio mods/ on first activate
@@ -1990,6 +2022,20 @@ Available keys:
   compression-cold-dedup   true/false: file-level dedup for inactive/retained versions
   compression-auto-dedup   true/false: auto cold-dedup superseded versions after updates
   compression-oxipng-path  optional custom path to oxipng binary
+  web-addr                 default listen address for ` + "`fmm web`" + ` (default 127.0.0.1:4777)
+  web-open-browser         true/false: auto-open browser when starting ` + "`fmm web`" + `
+  web-cache-thumbnails     true/false: cache Mod Portal thumbnail images locally on disk
+  web-show-thumbnails      true/false: show Mod Portal thumbnail images in the Web UI
+  web-thumbnail-cache-mb   soft disk budget for cached thumbnails in MiB (default 150)
+  web-compact              true/false: compact mod row density in Web/Desktop UI
+  web-ui-scale             UI scale percentage 75-130 (default 100)
+  desktop-width            initial desktop window width in px (default 1120)
+  desktop-height           initial desktop window height in px (default 720)
+  desktop-start-state      normal, maximised, or fullscreen (default normal)
+  desktop-frameless        true/false: hide desktop window titlebar/borders
+  desktop-disable-dmabuf   true/false: set WEBKIT_DISABLE_DMABUF_RENDERER=1 on Wayland
+  desktop-clear-wayland-hints true/false: clear GTK max-size hints for tiling/fullscreen
+  desktop-debug-inspector  true/false: open WebKit DevTools inspector on desktop startup
 `),
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeConfigSet,
@@ -2025,6 +2071,18 @@ Available keys:
 					return fmt.Errorf("cache-ttl-hours must be a positive integer")
 				}
 				cfg.CacheTTLHours = n
+			case "auto-sync-catalog":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.AutoSyncCatalog = b
+			case "auto-sync-interval-hours":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 0 {
+					return fmt.Errorf("auto-sync-interval-hours must be 0 (startup only) or a positive integer")
+				}
+				cfg.AutoSyncIntervalHours = n
 			case "link-mode":
 				switch val {
 				case "auto", "symlink", "hardlink", "reflink", "copy":
@@ -2162,6 +2220,87 @@ Available keys:
 				cfg.Compression.AutoColdDedup = b
 			case "compression-oxipng-path":
 				cfg.Compression.OxipngPath = val
+			case "web-addr":
+				cfg.Web.Addr = val
+			case "web-open-browser":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.OpenBrowser = b
+			case "web-cache-thumbnails":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.CacheThumbnails = b
+			case "web-show-thumbnails":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.ShowThumbnails = b
+			case "web-thumbnail-cache-mb":
+				n, err := strconv.Atoi(val)
+				if err != nil || n <= 0 {
+					return fmt.Errorf("web-thumbnail-cache-mb must be a positive integer")
+				}
+				cfg.Web.ThumbnailCacheMB = n
+			case "web-compact":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Web.Compact = b
+			case "web-ui-scale":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 75 || n > 130 {
+					return fmt.Errorf("web-ui-scale must be between 75 and 130")
+				}
+				cfg.Web.UIScale = n
+			case "desktop-width":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 400 {
+					return fmt.Errorf("desktop-width must be >= 400")
+				}
+				cfg.Desktop.Width = n
+			case "desktop-height":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 300 {
+					return fmt.Errorf("desktop-height must be >= 300")
+				}
+				cfg.Desktop.Height = n
+			case "desktop-start-state":
+				switch strings.ToLower(val) {
+				case "normal", "maximised", "maximized", "fullscreen":
+					cfg.Desktop.StartState = strings.ToLower(val)
+				default:
+					return fmt.Errorf("desktop-start-state must be one of: normal, maximised, fullscreen")
+				}
+			case "desktop-frameless":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Desktop.Frameless = b
+			case "desktop-disable-dmabuf":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Desktop.DisableDMABUF = b
+			case "desktop-clear-wayland-hints":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Desktop.ClearWaylandHints = b
+			case "desktop-debug-inspector":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.Desktop.DebugInspector = b
 			default:
 				return fmt.Errorf("unknown config key %q (run `fmm config set --help` to list all keys)", key)
 			}
