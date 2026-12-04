@@ -128,7 +128,7 @@ func newPackCmd() *cobra.Command {
 
 	// pack create
 	var createVer, createDesc string
-	var createSpaceAge bool
+	var createSpaceAge, createIsolatedSaves bool
 	createCmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a new isolated modpack",
@@ -143,14 +143,24 @@ func newPackCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if cmd.Flags().Changed("isolated-saves") {
+				mf, err = app.mgr.SetIsolatedSaves(mf.ID, createIsolatedSaves)
+				if err != nil {
+					return err
+				}
+			}
 			fmt.Printf("Created modpack %q (id: %s, Factorio %s)\n", mf.Name, mf.ID, mf.FactorioVersion)
 			fmt.Printf("Mods directory: %s\n", app.mgr.PackModsDir(mf.ID))
+			if mf.IsolatedSaves {
+				fmt.Printf("Saves directory: %s (isolated — Steam Cloud-safe via `fmm pack launch %s`)\n", app.mgr.PackSavesDir(mf.ID), mf.ID)
+			}
 			return nil
 		},
 	}
 	createCmd.Flags().StringVar(&createVer, "version", "", "Target Factorio version (default from config, e.g. 2.0)")
 	createCmd.Flags().StringVar(&createDesc, "desc", "", "Optional modpack description")
 	createCmd.Flags().BoolVar(&createSpaceAge, "space-age", true, "Enable Space Age DLC built-ins (space-age, quality, elevated-rails)")
+	createCmd.Flags().BoolVar(&createIsolatedSaves, "isolated-saves", false, "Give this pack its own saves/ directory (Steam Cloud-safe via --config on launch)")
 
 	// pack list
 	listCmd := &cobra.Command{
@@ -172,18 +182,22 @@ func newPackCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "ACTIVE\tID\tNAME\tFACTORIO\tMODS (EN/TOT)\tLOCAL\tSETTINGS\tMODS DIR")
+			fmt.Fprintln(tw, "ACTIVE\tID\tNAME\tFACTORIO\tMODS (EN/TOT)\tLOCAL\tSAVES\tSETTINGS\tMODS DIR")
 			for _, p := range packs {
 				act := ""
 				if p.IsActive {
 					act = "★"
 				}
+				savesMode := "shared"
+				if p.IsolatedSaves {
+					savesMode = "isolated"
+				}
 				cfgStatus := "-"
 				if p.HasSettings {
 					cfgStatus = formatBytes(p.SettingsSize)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%d\t%s\t%s\n",
-					act, p.ID, p.Name, p.FactorioVersion, p.EnabledMods, p.TotalMods, p.LocalMods, cfgStatus, p.ModsDir)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%d\t%s\t%s\t%s\n",
+					act, p.ID, p.Name, p.FactorioVersion, p.EnabledMods, p.TotalMods, p.LocalMods, savesMode, cfgStatus, p.ModsDir)
 			}
 			return tw.Flush()
 		},
@@ -211,6 +225,11 @@ func newPackCmd() *cobra.Command {
 				fmt.Printf("Desc:     %s\n", mf.Description)
 			}
 			fmt.Printf("Mods Dir: %s\n", app.mgr.PackModsDir(mf.ID))
+			if mf.IsolatedSaves {
+				fmt.Printf("Saves:    isolated (%s — Steam Cloud-safe via `fmm pack launch %s`)\n", app.mgr.PackSavesDir(mf.ID), mf.ID)
+			} else {
+				fmt.Printf("Saves:    shared (Factorio default / Steam Cloud)\n")
+			}
 			if ms, exists, err := app.mgr.LoadModSettings(mf.ID); err == nil && exists {
 				all := ms.ListSettings("")
 				startup := ms.ListSettings("startup")
@@ -472,10 +491,10 @@ func newPackCmd() *cobra.Command {
 	}
 
 	// pack update
-	var checkOnly bool
+	var checkOnly, showChangelog bool
 	updateCmd := &cobra.Command{
 		Use:               "update <pack>",
-		Short:             "Check for or install portal updates (safely skips local/non-uploaded mods)",
+		Short:             "Check for or install portal updates (skips pinned & local mods; pass --changelog to preview notes)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeSinglePack,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -490,22 +509,29 @@ func newPackCmd() *cobra.Command {
 					return err
 				}
 				printUpdateStatuses(statuses)
+				if showChangelog {
+					printUpdateChangelogs(statuses)
+				}
 				return nil
 			}
 			statuses, updated, err := app.mgr.UpdateMods(context.Background(), args[0], printProgress)
 			printUpdateStatuses(statuses)
+			if showChangelog {
+				printUpdateChangelogs(statuses)
+			}
 			if len(updated) > 0 {
 				fmt.Printf("\nUpdated %d mod(s):\n", len(updated))
 				for _, u := range updated {
 					fmt.Printf("  ✓ %s\n", u)
 				}
 			} else if err == nil {
-				fmt.Println("\nAll portal mods are already up to date.")
+				fmt.Println("\nAll unpinned portal mods are already up to date.")
 			}
 			return err
 		},
 	}
 	updateCmd.Flags().BoolVar(&checkOnly, "check", false, "Only check for updates without downloading")
+	updateCmd.Flags().BoolVar(&showChangelog, "changelog", false, "Display Mod Portal changelogs for available updates")
 
 	// pack set-version
 	setVersionCmd := &cobra.Command{
@@ -548,10 +574,141 @@ func newPackCmd() *cobra.Command {
 		},
 	}
 
+	// pack diff
+	diffCmd := &cobra.Command{
+		Use:               "diff <pack-a> <pack-b>",
+		Short:             "Compare mods and mod-settings.dat between two modpacks",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeTwoPacks,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			rep, err := app.mgr.DiffPacks(args[0], args[1])
+			if err != nil {
+				return err
+			}
+			printDiffReport(rep)
+			return nil
+		},
+	}
+
+	// pack sync-save
+	var syncExact, syncNoDownload, syncPin bool
+	syncSaveCmd := &cobra.Command{
+		Use:               "sync-save <pack> <save.zip>",
+		Short:             "Sync an existing modpack's mods & versions to match a Factorio save .zip (auto-snapshots first)",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenFile,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			res, err := app.mgr.SyncPackToSave(context.Background(), args[0], args[1], pack.SyncSaveOptions{
+				ExactVersions:   syncExact,
+				DownloadMissing: !syncNoDownload,
+				PinMatched:      syncPin,
+			}, printProgress)
+			if res != nil {
+				fmt.Printf("\nSynced pack %q to save %s (%d mod(s) in save):\n", args[0], args[1], res.SaveModCount)
+				if len(res.Enabled) > 0 {
+					fmt.Printf("  Enabled:   %s\n", strings.Join(res.Enabled, ", "))
+				}
+				if len(res.Disabled) > 0 {
+					fmt.Printf("  Disabled:  %s\n", strings.Join(res.Disabled, ", "))
+				}
+				if len(res.Installed) > 0 {
+					fmt.Printf("  Installed: %s\n", strings.Join(res.Installed, ", "))
+				}
+				if len(res.VersionChanged) > 0 {
+					fmt.Printf("  Switched:  %s\n", strings.Join(res.VersionChanged, ", "))
+				}
+				for _, u := range res.Unresolved {
+					fmt.Printf("  Unresolved: %s\n", u)
+				}
+				for _, w := range res.Warnings {
+					fmt.Printf("  Warning:   %s\n", w)
+				}
+			}
+			return err
+		},
+	}
+	syncSaveCmd.Flags().BoolVar(&syncExact, "exact", true, "Match exact mod versions recorded in the save")
+	syncSaveCmd.Flags().BoolVar(&syncNoDownload, "no-download", false, "Only enable/disable already-installed mods without downloading")
+	syncSaveCmd.Flags().BoolVar(&syncPin, "pin", false, "Pin synced mods to the save's exact versions")
+
+	// pack set-isolated-saves
+	setIsolatedSavesCmd := &cobra.Command{
+		Use:               "set-isolated-saves <pack> <true|false>",
+		Short:             "Toggle Steam Cloud-safe per-pack isolated saves (uses --config on launch; never touches ~/.factorio/saves)",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenBool,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			b, err := strconv.ParseBool(args[1])
+			if err != nil {
+				return fmt.Errorf("expected true or false, got %q", args[1])
+			}
+			mf, err := app.mgr.SetIsolatedSaves(args[0], b)
+			if err != nil {
+				return err
+			}
+			if mf.IsolatedSaves {
+				fmt.Printf("Enabled isolated saves for pack %q -> %s\n", mf.ID, app.mgr.PackSavesDir(mf.ID))
+				fmt.Printf("Launch via `fmm pack launch %s` (or TUI `L`) to use isolated saves safely without affecting Steam Cloud.\n", mf.ID)
+			} else {
+				fmt.Printf("Disabled isolated saves for pack %q (will use Factorio's default Steam-synced saves directory).\n", mf.ID)
+			}
+			return nil
+		},
+	}
+
+	// pack saves
+	savesCmd := &cobra.Command{
+		Use:               "saves <pack>",
+		Short:             "List saves stored in a pack's isolated saves directory",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSinglePack,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			saves, isolated, err := app.mgr.ListPackSaves(args[0])
+			if err != nil {
+				return err
+			}
+			if !isolated {
+				fmt.Printf("Pack %q uses Factorio's shared default saves directory (Steam Cloud-synced).\n", args[0])
+				fmt.Printf("Run `fmm pack set-isolated-saves %s true` to isolate its saves safely.\n", args[0])
+				return nil
+			}
+			if len(saves) == 0 {
+				fmt.Printf("No saves yet in %s\n", app.mgr.PackSavesDir(args[0]))
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "SAVE\tSIZE\tMODIFIED")
+			for _, s := range saves {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Name, formatBytes(s.Size), s.ModTime.Local().Format("2006-01-02 15:04"))
+			}
+			return tw.Flush()
+		},
+	}
+
 	packCmd.AddCommand(
 		createCmd, listCmd, infoCmd, cloneCmd, deleteCmd, setVersionCmd, copySettingsCmd,
 		activateCmd, launchCmd, importDirCmd, importCmd, exportCmd,
-		checkCmd, fixDepsCmd, updateCmd,
+		checkCmd, fixDepsCmd, updateCmd, diffCmd, syncSaveCmd, setIsolatedSavesCmd, savesCmd,
 	)
 	return packCmd
 }
@@ -979,7 +1136,85 @@ func newModCmd() *cobra.Command {
 		},
 	}
 
-	modCmd.AddCommand(listCmd, enableCmd, disableCmd, toggleCmd, installCmd, addLocalCmd, removeCmd, historyCmd, rollbackCmd)
+	pinCmd := &cobra.Command{
+		Use:               "pin <pack> <mod> [version]",
+		Short:             "Pin a mod at its current (or specified) version so `pack update` skips it",
+		Args:              cobra.RangeArgs(2, 3),
+		ValidArgsFunction: completePackThenMods("non-builtin", false),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			if len(args) == 3 {
+				res, err := app.mgr.InstallMods(context.Background(), args[0], []string{args[1] + "@" + args[2]}, nil, false, printProgress)
+				printInstallResult(res)
+				if err != nil {
+					return err
+				}
+				fmt.Printf("Pinned %s at version %s in pack %q.\n", args[1], args[2], args[0])
+				return nil
+			}
+			e, err := app.mgr.SetModPinned(args[0], args[1], true)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Pinned %s at version %s in pack %q (will be skipped by `pack update`).\n", e.Name, e.Version, args[0])
+			return nil
+		},
+	}
+
+	unpinCmd := &cobra.Command{
+		Use:               "unpin <pack> <mod>",
+		Short:             "Unpin a mod so `pack update` can update it again",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completePackThenMods("non-builtin", false),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			e, err := app.mgr.SetModPinned(args[0], args[1], false)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Unpinned %s in pack %q.\n", e.Name, args[0])
+			return nil
+		},
+	}
+
+	treeCmd := &cobra.Command{
+		Use:               "tree <pack> [mod]",
+		Aliases:           []string{"why", "deps"},
+		Short:             "Show mod dependency tree & unused libraries, or explain why a specific mod is installed",
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completePackThenMods("all", false),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			if len(args) == 2 {
+				why, err := app.mgr.WhyMod(args[0], args[1])
+				if err != nil {
+					return err
+				}
+				printWhyMod(why)
+				return nil
+			}
+			tree, err := app.mgr.BuildDepTree(args[0])
+			if err != nil {
+				return err
+			}
+			printDepTree(tree)
+			return nil
+		},
+	}
+
+	modCmd.AddCommand(listCmd, enableCmd, disableCmd, toggleCmd, installCmd, addLocalCmd, removeCmd, historyCmd, rollbackCmd, pinCmd, unpinCmd, treeCmd)
 	return modCmd
 }
 
@@ -1096,7 +1331,31 @@ func newSnapshotCmd() *cobra.Command {
 		},
 	}
 
-	snapCmd.AddCommand(createCmd, listCmd, restoreCmd, deleteCmd)
+	diffCmd := &cobra.Command{
+		Use:               "diff <pack> <snapshot-id> [snapshot-id-2]",
+		Short:             "Diff mods and mod-settings.dat between a snapshot and current pack (or between two snapshots)",
+		Args:              cobra.RangeArgs(2, 3),
+		ValidArgsFunction: completePackThenTwoSnapshots,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			snap2 := ""
+			if len(args) == 3 {
+				snap2 = args[2]
+			}
+			rep, err := app.mgr.DiffSnapshot(args[0], args[1], snap2)
+			if err != nil {
+				return err
+			}
+			printDiffReport(rep)
+			return nil
+		},
+	}
+
+	snapCmd.AddCommand(createCmd, listCmd, restoreCmd, diffCmd, deleteCmd)
 	return snapCmd
 }
 
@@ -1234,7 +1493,41 @@ func newPortalCmd() *cobra.Command {
 	}
 	infoCmd.Flags().BoolVar(&infoRefresh, "refresh", false, "Bypass cache and fetch fresh details from Factorio API")
 
-	portalCmd.AddCommand(syncCmd, searchCmd, infoCmd)
+	var chgSince string
+	var chgLimit int
+	var chgRefresh bool
+	changelogCmd := &cobra.Command{
+		Use:   "changelog <mod-name>",
+		Short: "Display the Factorio Mod Portal changelog for a mod",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := initApp()
+			if err != nil {
+				return err
+			}
+			defer app.Close()
+			mod, err := app.portal.GetModFull(context.Background(), args[0], chgRefresh)
+			if err != nil {
+				if errors.Is(err, portal.ErrModNotFound) {
+					fmt.Printf("Mod %q was not found on the Factorio Mod Portal.\n", args[0])
+					return nil
+				}
+				return err
+			}
+			excerpt := portal.ExtractChangelogSince(mod.Changelog, chgSince, chgLimit)
+			if excerpt == "" {
+				fmt.Printf("No changelog entries found for %s.\n", mod.Name)
+				return nil
+			}
+			fmt.Printf("=== Changelog: %s (%s) ===\n%s\n", mod.Title, mod.Name, excerpt)
+			return nil
+		},
+	}
+	changelogCmd.Flags().StringVar(&chgSince, "since", "", "Show only versions strictly newer than this version")
+	changelogCmd.Flags().IntVar(&chgLimit, "limit", 5, "Maximum number of release sections to show")
+	changelogCmd.Flags().BoolVar(&chgRefresh, "refresh", false, "Bypass cache and fetch fresh changelog from Mod Portal")
+
+	portalCmd.AddCommand(syncCmd, searchCmd, infoCmd, changelogCmd)
 	return portalCmd
 }
 
@@ -1553,6 +1846,7 @@ func newConfigCmd() *cobra.Command {
 			fmt.Printf("Auto Backup on Activate: %v\n", app.cfg.IsAutoBackupOnActivate())
 			fmt.Printf("Auto Sync Settings Back: %v\n", app.cfg.IsAutoSyncSettingsBack())
 			fmt.Printf("Default Space Age:       %v\n", app.cfg.IsDefaultSpaceAge())
+			fmt.Printf("Default Isolated Saves:  %v (Steam Cloud-safe via --config)\n", app.cfg.IsDefaultIsolatedSaves())
 			fmt.Printf("Default Portal Sort:     %s\n", app.cfg.DefaultPortalSort)
 			fmt.Printf("Auto Resolve Deps:       %v\n", app.cfg.IsAutoResolveDeps())
 			fmt.Printf("Retention Enabled:       %v\n", app.cfg.Retention.IsEnabled())
@@ -1599,6 +1893,7 @@ Available keys:
   auto-backup              true/false: back up existing Factorio mods/ on first activate
   auto-sync-settings       true/false: sync mod-settings.dat back in copy mode
   default-space-age        true/false: enable Space Age DLCs by default on new packs
+  default-isolated-saves   true/false: give new packs isolated saves/ (Steam Cloud-safe)
   default-portal-sort      downloads, updated, score, or name
   auto-resolve-deps        true/false: auto-resolve dependencies on install
   retention-enabled        true/false: retain superseded mod versions for rollback
@@ -1682,6 +1977,12 @@ Available keys:
 					return err
 				}
 				cfg.DefaultSpaceAge = b
+			case "default-isolated-saves":
+				b, err := parseBool(val)
+				if err != nil {
+					return err
+				}
+				cfg.DefaultIsolatedSaves = b
 			case "default-portal-sort":
 				switch val {
 				case "downloads", "updated", "score", "name":
@@ -1876,12 +2177,205 @@ func printModsTable(mf *pack.Manifest) {
 		if m.IsDir {
 			src += "/dir"
 		}
+		if m.Pinned {
+			src += " [PIN]"
+		}
 		if m.MissingFile {
 			src += " (missing)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", st, m.Name, m.Version, src, m.FileName)
 	}
 	_ = tw.Flush()
+}
+
+func printUpdateChangelogs(statuses []pack.UpdateStatus) {
+	printed := 0
+	for _, st := range statuses {
+		if (!st.HasUpdate && !st.Pinned) || st.Changelog == "" {
+			continue
+		}
+		if printed == 0 {
+			fmt.Println("\n--- Changelogs ---")
+		}
+		printed++
+		tag := ""
+		if st.Pinned {
+			tag = " [PINNED]"
+		}
+		fmt.Printf("\n[%s: %s -> %s%s]\n%s\n", st.ModName, st.CurrentVersion, st.LatestVersion, tag, st.Changelog)
+	}
+}
+
+func printDiffReport(rep *pack.DiffReport) {
+	fmt.Printf("Diff: %s  -->  %s\n\n", rep.LeftLabel, rep.RightLabel)
+	if rep.IsEmpty() {
+		fmt.Println("No differences found (mods and mod-settings.dat are identical).")
+		return
+	}
+	if len(rep.ModDiffs) > 0 {
+		fmt.Printf("Mods (%d change(s)):\n", len(rep.ModDiffs))
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "CHANGE\tMOD\tBEFORE\tAFTER")
+		for _, d := range rep.ModDiffs {
+			fmtState := func(ver string, en, pin bool) string {
+				if ver == "" && !en {
+					return "-"
+				}
+				st := "off"
+				if en {
+					st = "on"
+				}
+				if pin {
+					st += ",PIN"
+				}
+				return fmt.Sprintf("%s (%s)", ver, st)
+			}
+			prefix := "~"
+			switch d.Kind {
+			case "added":
+				prefix = "+"
+			case "removed":
+				prefix = "-"
+			}
+			before := "-"
+			if d.Kind != "added" {
+				before = fmtState(d.LeftVersion, d.LeftEnabled, d.LeftPinned)
+			}
+			after := "-"
+			if d.Kind != "removed" {
+				after = fmtState(d.RightVersion, d.RightEnabled, d.RightPinned)
+			}
+			fmt.Fprintf(tw, "%s %s\t%s\t%s\t%s\n", prefix, d.Kind, d.Name, before, after)
+		}
+		_ = tw.Flush()
+	}
+	if len(rep.SettingDiffs) > 0 {
+		if len(rep.ModDiffs) > 0 {
+			fmt.Println()
+		}
+		fmt.Printf("mod-settings.dat (%d change(s)):\n", len(rep.SettingDiffs))
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "CHANGE\tSCOPE\tSETTING\tBEFORE\tAFTER")
+		for _, s := range rep.SettingDiffs {
+			prefix := "~"
+			if s.Kind == "added" {
+				prefix = "+"
+			} else if s.Kind == "removed" {
+				prefix = "-"
+			}
+			l, r := s.LeftValue, s.RightValue
+			if l == "" {
+				l = "-"
+			}
+			if r == "" {
+				r = "-"
+			}
+			fmt.Fprintf(tw, "%s %s\t%s\t%s\t%s\t%s\n", prefix, s.Kind, s.Scope, s.Name, l, r)
+		}
+		_ = tw.Flush()
+	}
+}
+
+func printDepTree(tree *pack.DepTreeReport) {
+	fmt.Printf("Dependency Tree for pack %q (%d top-level root mod(s)):\n\n", tree.PackID, len(tree.Roots))
+	if len(tree.Roots) == 0 {
+		fmt.Println("  (no enabled non-builtin mods)")
+		return
+	}
+	var walk func(name, indent string, visited map[string]bool)
+	walk = func(name, indent string, visited map[string]bool) {
+		edges := tree.DependsOn[name]
+		// Filter out base/builtin noise at deep levels unless helpful; show all non-base deps cleanly.
+		var filtered []pack.DepEdge
+		for _, e := range edges {
+			if e.Target == "base" {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		for i, e := range filtered {
+			branch := "├─ "
+			childIndent := indent + "│  "
+			if i == len(filtered)-1 {
+				branch = "└─ "
+				childIndent = indent + "   "
+			}
+			optTag := ""
+			if e.Optional {
+				optTag = " (optional)"
+			}
+			mod, exists := tree.Mods[e.Target]
+			status := ""
+			if !exists {
+				status = " [MISSING]"
+			} else if !mod.Enabled {
+				status = " [DISABLED]"
+			} else {
+				status = fmt.Sprintf(" %s", mod.Version)
+			}
+			cycle := ""
+			if visited[e.Target] {
+				cycle = " (cycle)"
+			}
+			fmt.Printf("%s%s%s%s%s%s\n", indent, branch, e.Target, status, optTag, cycle)
+			if exists && mod.Enabled && !visited[e.Target] && mod.Source != pack.SourceBuiltin {
+				visited[e.Target] = true
+				walk(e.Target, childIndent, visited)
+				delete(visited, e.Target)
+			}
+		}
+	}
+	for _, root := range tree.Roots {
+		mod := tree.Mods[root]
+		pin := ""
+		if mod.Pinned {
+			pin = " [PIN]"
+		}
+		fmt.Printf("%s %s%s\n", root, mod.Version, pin)
+		walk(root, "", map[string]bool{root: true})
+	}
+	if len(tree.UnusedLibraries) > 0 {
+		fmt.Printf("\nPossible unused library/graphics mods (nothing currently requires them):\n")
+		for _, u := range tree.UnusedLibraries {
+			fmt.Printf("  - %s (%s)\n", u, tree.Mods[u].Version)
+		}
+	}
+}
+
+func printWhyMod(why *pack.WhyModReport) {
+	pin := ""
+	if why.Mod.Pinned {
+		pin = " [PIN]"
+	}
+	state := "disabled"
+	if why.Mod.Enabled {
+		state = "enabled"
+	}
+	fmt.Printf("Mod:     %s (%s) [%s, %s%s]\n", why.Mod.Name, why.Mod.Version, state, why.Mod.Source, pin)
+	if why.IsRoot {
+		fmt.Println("Role:    Top-level mod (not required by any other enabled mod)")
+	} else {
+		fmt.Printf("Required by: %s\n", strings.Join(why.RequiredBy, ", "))
+	}
+	if len(why.OptionalBy) > 0 {
+		fmt.Printf("Optional for: %s\n", strings.Join(why.OptionalBy, ", "))
+	}
+	if len(why.Chains) > 0 {
+		fmt.Println("\nDependency chains:")
+		for _, ch := range why.Chains {
+			fmt.Printf("  %s\n", strings.Join(ch, " -> "))
+		}
+	}
+	if len(why.DependsOn) > 0 {
+		fmt.Println("\nDepends on:")
+		for _, d := range why.DependsOn {
+			opt := ""
+			if d.Optional {
+				opt = " (optional)"
+			}
+			fmt.Printf("  - %s%s\n", d.Raw, opt)
+		}
+	}
 }
 
 func printUpdateStatuses(statuses []pack.UpdateStatus) {

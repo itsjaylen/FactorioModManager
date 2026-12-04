@@ -29,6 +29,7 @@ type ModEntry struct {
 	SHA1            string    `json:"sha1,omitempty"`
 	Dependencies    []string  `json:"dependencies,omitempty"`
 	MissingFile     bool      `json:"missing_file,omitempty"`
+	Pinned          bool      `json:"pinned,omitempty"`
 }
 
 // ModHistoryEntry records a previous version of a mod kept in the pool for rollback.
@@ -47,6 +48,7 @@ type Manifest struct {
 	Name            string                       `json:"name"`
 	Description     string                       `json:"description,omitempty"`
 	FactorioVersion string                       `json:"factorio_version"`
+	IsolatedSaves   bool                         `json:"isolated_saves,omitempty"`
 	CreatedAt       time.Time                    `json:"created_at"`
 	UpdatedAt       time.Time                    `json:"updated_at"`
 	Mods            map[string]ModEntry          `json:"mods"`
@@ -98,6 +100,7 @@ type PackSummary struct {
 	LocalMods       int
 	HasSettings     bool
 	SettingsSize    int64
+	IsolatedSaves   bool
 	IsActive        bool
 	UpdatedAt       time.Time
 }
@@ -109,8 +112,10 @@ type UpdateStatus struct {
 	CurrentVersion string
 	LatestVersion  string
 	HasUpdate      bool
-	Status         string // "up_to_date", "update_available", "local", "builtin", "incompatible", "error"
+	Pinned         bool
+	Status         string // "up_to_date", "update_available", "pinned", "local", "builtin", "incompatible", "error"
 	Message        string
+	Changelog      string // Extracted changelog entries newer than CurrentVersion (when available)
 }
 
 // InstallResult summarizes the result of installing mods into a pack.

@@ -70,6 +70,26 @@ func completePackThenFile(_ *cobra.Command, args []string, toComplete string) ([
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }
 
+func completePackThenBool(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return completePackIDs(toComplete)
+	}
+	if len(args) == 1 {
+		return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
+	}
+	return nil, cobra.ShellCompDirectiveNoFileComp
+}
+
+func completePackThenTwoSnapshots(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return completePackIDs(toComplete)
+	}
+	if len(args) <= 2 {
+		return completePackThenSnapshots(cmd, []string{args[0]}, toComplete)
+	}
+	return nil, cobra.ShellCompDirectiveNoFileComp
+}
+
 // completePackThenMods completes pack ID at args[0], then mod names inside that pack.
 // mode may be: "all", "enabled", "disabled", "non-builtin", or "rollback".
 func completePackThenMods(mode string, multi bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
@@ -228,6 +248,7 @@ var configKeyCompletions = []string{
 	"auto-backup\tBack up existing Factorio mods/ on first activate",
 	"auto-sync-settings\tSync mod-settings.dat back in copy mode",
 	"default-space-age\tEnable Space Age DLCs by default on new packs",
+	"default-isolated-saves\tGive new packs isolated saves/ (Steam Cloud-safe via --config)",
 	"default-portal-sort\tPortal sort: downloads, updated, score, name",
 	"auto-resolve-deps\tAuto-resolve dependencies on install",
 	"retention-enabled\tRetain superseded mod versions for rollback",
@@ -273,7 +294,7 @@ func completeConfigSet(_ *cobra.Command, args []string, toComplete string) ([]st
 			return []string{"downloads", "updated", "score", "name"}, cobra.ShellCompDirectiveNoFileComp
 		case "auto-backup", "auto-backup-on-activate",
 			"auto-sync-settings", "auto-sync-settings-back",
-			"default-space-age", "auto-resolve-deps",
+			"default-space-age", "default-isolated-saves", "auto-resolve-deps",
 			"retention-enabled", "retention-auto-snapshot", "retention-auto-prune",
 			"compression-enabled", "compression-auto-optimize", "compression-cold-dedup", "compression-auto-dedup":
 			return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp

@@ -313,7 +313,7 @@ func (c *Cache) PutDetail(ctx context.Context, mod *ModFull, isFull bool) error 
 		VALUES(?, ?, ?, 0, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			full_json=excluded.full_json,
-			is_full=CASE WHEN excluded.is_full=1 THEN 1 ELSE mod_details.is_full END,
+			is_full=excluded.is_full,
 			not_found=0,
 			cached_at=excluded.cached_at
 	`, mod.Name, string(raw), isFullInt, time.Now().Unix())
