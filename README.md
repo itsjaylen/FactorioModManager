@@ -6,11 +6,12 @@ A **Prism Launcher-style** external modpack manager for Factorio written in Go, 
 
 ## Highlights
 
-- **Isolated Modpacks & Steam Cloud-Safe Saves**: Per-pack `mods/`, `mod-list.json`, `mod-settings.dat`, and optional `--config` isolated `saves/` that never touch `~/.factorio/saves`.
+- **Prism-Style Desktop & Web UI**: Grouped instance grid with custom pack images, collapsible groups, vertical action sidebar (`Launch ▾` Auto/Steam/Direct, `Folder ▾`, `Export`, `Sync to Save`, `Compare`), dedicated per-pack Factorio logs, Markdown notes, interactive binary-search crash bisect, and 7 built-in + custom color themes.
+- **Isolated Modpacks & Steam Cloud-Safe Saves**: Per-pack `mods/`, `mod-list.json`, `mod-settings.dat`, `logs/`, per-pack launch overrides, and optional `--config` isolated `saves/` that never touch `~/.factorio/saves`.
 - **Built for 400+ Mod Packs**: Virtualized UI lists, interactive Canvas dependency graph, stray library detection, cascade disable, crash log analyzer, `git bisect`-style crash bisector, and `<1ms` toggle presets.
-- **Offline-First Caching**: SQLite Mod Portal catalog with configurable auto-sync, permanently cached Markdown descriptions, local `thumbnail.png` extraction & disk cache, and negative-cached 404s for private/local dev mods.
+- **Offline-First Caching**: SQLite Mod Portal catalog with configurable auto-sync, Factorio version filter & per-mod release version picker, permanently cached Markdown descriptions, local `thumbnail.png` extraction & disk cache, and negative-cached 404s for private/local dev mods.
 - **Zero-Waste Storage**: Shared Mod Cache Pool with CoW reflinks/hardlinks, lossless `oxipng` + `DEFLATE-9` optimization, cold file-level blob deduplication, version retention, and instant rollbacks.
-- **Declarative & Nix-Friendly**: Read-only `~/.config/fmm/config.json` works cleanly alongside mutable `state.json`, with full Home Manager & NixOS modules.
+- **Declarative & Nix-Friendly**: Read-only `~/.config/fmm/config.json` works cleanly alongside mutable `state.json` (`active_pack` + live UI theme), automatic NixOS `steam-run` launch wrapping, and full Home Manager & NixOS modules.
 
 ---
 
@@ -49,6 +50,7 @@ All three builds ship from this single repository and share the same data direct
       factorio_version = "2.1";
       link_mode = "reflink";
       auto_sync_catalog = true;
+      web.theme = "prism";
       web.cache_thumbnails = true;
     };
   };

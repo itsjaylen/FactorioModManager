@@ -96,15 +96,48 @@
       store.notify((e as Error).message, 'error');
     }
   }
+  async function openGlobalDir(target: 'data' | 'pool' | 'packs' | 'factorio') {
+    try {
+      const res = await api.openGlobalFolder(target);
+      store.notify(`Opened ${res.opened}`, 'info');
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
 </script>
 
 <div class="flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
   <!-- Compact Top Header -->
-  <header class="flex h-10 shrink-0 items-center justify-between border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
-    <h1 class="text-sm font-semibold tracking-tight text-zinc-50">Pool &amp; Storage</h1>
-    <span class="font-mono text-[11px] text-zinc-500">
-      link: {ov?.link_mode || 'auto'} · compression: {ov?.compression_mode || 'auto'} L{ov?.compression_level ?? 2}{ov?.oxipng_available ? ' + oxipng' : ''}
-    </span>
+  <header class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3">
+    <div class="flex items-center gap-3">
+      <h1 class="text-sm font-semibold tracking-tight text-zinc-50">Pool &amp; Folders</h1>
+      <span class="hidden font-mono text-[11px] text-zinc-500 md:inline">
+        link: {ov?.link_mode || 'auto'} · compression: {ov?.compression_mode || 'auto'} L{ov?.compression_level ?? 2}{ov?.oxipng_available ? ' + oxipng' : ''}
+      </span>
+    </div>
+    <div class="flex items-center gap-1">
+      <button
+        onclick={() => openGlobalDir('pool')}
+        class="inline-flex h-6 items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+      >
+        <FolderOpen class="h-3 w-3" />
+        Pool
+      </button>
+      <button
+        onclick={() => openGlobalDir('data')}
+        class="inline-flex h-6 items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+      >
+        <FolderOpen class="h-3 w-3" />
+        FMM Data
+      </button>
+      <button
+        onclick={() => openGlobalDir('factorio')}
+        class="inline-flex h-6 items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+      >
+        <FolderOpen class="h-3 w-3" />
+        Factorio
+      </button>
+    </div>
   </header>
 
   <div class="flex-1 overflow-y-auto">

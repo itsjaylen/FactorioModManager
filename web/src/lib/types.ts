@@ -1,5 +1,5 @@
 export type NavSection = 'instances' | 'edit' | 'portal' | 'pool' | 'config';
-export type PackTab = 'mods' | 'logs' | 'notes' | 'deps' | 'snaps' | 'settings' | 'health';
+export type PackTab = 'mods' | 'logs' | 'notes' | 'options' | 'deps' | 'snaps' | 'settings' | 'health';
 export type ToastLevel = 'info' | 'success' | 'warn' | 'error';
 
 export interface JobState {
@@ -151,10 +151,38 @@ export interface PackManifest {
   group?: string;
   notes?: string;
   icon_file?: string;
+  launch_wrapper?: string;
+  launch_args?: string;
   factorio_version: string;
   isolated_saves?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface FactorioSaveOption {
+  name: string;
+  path: string;
+  source: 'global' | 'isolated';
+  size: number;
+  mod_time: string;
+}
+
+export interface BisectState {
+  pack_id: string;
+  snapshot_id?: string;
+  started_at: string;
+  step: number;
+  original_enabled: string[];
+  keep_mods?: string[];
+  suspects: string[];
+  current_testing: string[];
+  found_culprit?: string;
+}
+
+export interface BisectStatusResponse {
+  active: boolean;
+  state: BisectState | null;
+  steps_remaining: number;
 }
 
 export interface PackLogInfo {

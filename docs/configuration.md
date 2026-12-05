@@ -59,9 +59,9 @@ fmm config reset-keybinds
 | `default_portal_sort` | `default-portal-sort` | `"downloads"` | Default Portal sort: `downloads`, `updated`, `score`, or `name`. |
 | `auto_resolve_deps` | `auto-resolve-deps` | `true` | Automatically resolve transitive dependencies on install. |
 
-### Launch Modes (`launch_wrapper` & `--via`)
+### Launch Modes (`launch_wrapper`, Per-Pack Overrides & `--via`)
 
-You can configure a default launch method in `launch_wrapper` (or override it per launch via `fmm pack launch <pack> --via <mode>` or the **Play ▾** dropdown in the Web/Desktop UI):
+You can configure a global default launch method in `launch_wrapper`, set per-pack `launch_wrapper` / extra `launch_args` overrides in **Edit → Instance** (`pack.json`), or override per launch via `fmm pack launch <pack> --via <mode>` or the **Launch ▾** dropdown in the Web/Desktop UI:
 
 | Mode | Command Used | Best For |
 |---|---|---|
@@ -112,7 +112,7 @@ You can configure a default launch method in `launch_wrapper` (or override it pe
 | `thumbnail_cache_mb` | `web-thumbnail-cache-mb` | `150` | Soft disk budget in MiB for cached thumbnails (oldest evicted first). |
 | `compact` | `web-compact` | `false` | Default to compact 34px single-line mod rows instead of 48px cozy rows. |
 | `ui_scale` | `web-ui-scale` | `100` | Default UI scale percentage (`75`–`130`; adjustable with `Ctrl +/-/0`). |
-| `theme` | `web-theme` | `"prism"` | Built-in UI theme preset: `prism`, `catppuccin-mocha`, `gruvbox`, `nord`, `tokyo-night`, `factorio`, or `oled`. |
+| `theme` | `web-theme` | `"prism"` | Built-in UI theme preset: `prism`, `catppuccin-mocha`, `gruvbox`, `nord`, `tokyo-night`, `factorio`, or `oled` (UI changes also persist in `<data_dir>/state.json` on NixOS). |
 | `theme_colors` | *(JSON / Nix / Settings UI)* | `{}` | Optional hex color overrides (`bg`, `surface`, `well`, `elevated`, `hover`, `border`, `divider`, `text`, `muted`, `accent`, `accent_text`, `secondary`). |
 
 ---

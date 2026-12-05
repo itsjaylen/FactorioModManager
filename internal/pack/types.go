@@ -50,6 +50,8 @@ type Manifest struct {
 	Group           string                       `json:"group,omitempty"`
 	Notes           string                       `json:"notes,omitempty"`
 	IconFile        string                       `json:"icon_file,omitempty"`
+	LaunchWrapper   string                       `json:"launch_wrapper,omitempty"`
+	LaunchArgs      string                       `json:"launch_args,omitempty"`
 	FactorioVersion string                       `json:"factorio_version"`
 	IsolatedSaves   bool                         `json:"isolated_saves,omitempty"`
 	CreatedAt       time.Time                    `json:"created_at"`

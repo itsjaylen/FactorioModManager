@@ -31,6 +31,9 @@ export type ActiveModal =
   | { type: 'create-snapshot' }
   | { type: 'clone-pack' }
   | { type: 'change-group' }
+  | { type: 'export-pack' }
+  | { type: 'sync-save' }
+  | { type: 'pack-diff'; otherPackId: string; loading: boolean; report?: DiffReport; error?: string }
   | { type: 'save-preset' }
   | { type: 'updates'; loading: boolean; statuses: UpdateStatus[]; error?: string }
   | { type: 'snapshot-diff'; snapId: string; loading: boolean; report?: DiffReport; error?: string }
@@ -203,6 +206,23 @@ class AppStore {
       this.modal = { type: 'snapshot-diff', snapId, loading: false, report };
     } catch (e) {
       this.modal = { type: 'snapshot-diff', snapId, loading: false, error: (e as Error).message };
+    }
+  }
+
+  async openPackDiffModal(otherPackId?: string) {
+    if (!this.selectedPackId) return;
+    const candidates = (this.overview?.packs || []).filter((p) => p.ID !== this.selectedPackId);
+    const target = otherPackId || candidates[0]?.ID || '';
+    if (!target) {
+      this.notify('Create at least two modpacks to compare.', 'warn');
+      return;
+    }
+    this.modal = { type: 'pack-diff', otherPackId: target, loading: true };
+    try {
+      const report = await api.diffPacks(this.selectedPackId, target);
+      this.modal = { type: 'pack-diff', otherPackId: target, loading: false, report };
+    } catch (e) {
+      this.modal = { type: 'pack-diff', otherPackId: target, loading: false, error: (e as Error).message };
     }
   }
 }

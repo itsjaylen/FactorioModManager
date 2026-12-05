@@ -1863,9 +1863,15 @@ func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArg
 		args = append(args, "--config", cfgIni)
 	}
 	args = append(args, "--mod-directory", m.PackModsDir(mf.ID))
+	if strings.TrimSpace(mf.LaunchArgs) != "" {
+		args = append(args, parseCommandTokens(mf.LaunchArgs)...)
+	}
 	args = append(args, extraArgs...)
 
 	wrapper := m.Config.LaunchWrapper
+	if strings.TrimSpace(mf.LaunchWrapper) != "" {
+		wrapper = strings.TrimSpace(mf.LaunchWrapper)
+	}
 	if strings.TrimSpace(wrapperOverride) != "" {
 		wrapper = strings.TrimSpace(wrapperOverride)
 	}

@@ -1,12 +1,21 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"time"
+
+	"github.com/jaylen/factorio-modpackmanager/internal/pack"
 )
 
 func (s *Server) handleGetPackIcon(w http.ResponseWriter, r *http.Request) {
@@ -100,24 +109,37 @@ func (s *Server) handleDeletePackIcon(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdatePackMeta(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Group       *string `json:"group"`
-		Notes       *string `json:"notes"`
-		Description *string `json:"description"`
+		Group           *string `json:"group"`
+		Notes           *string `json:"notes"`
+		Description     *string `json:"description"`
+		FactorioVersion *string `json:"factorio_version"`
+		LaunchWrapper   *string `json:"launch_wrapper"`
+		LaunchArgs      *string `json:"launch_args"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	mf, err := s.mgr.UpdatePackMeta(id, body.Group, body.Notes, body.Description)
+	mf, err := s.mgr.UpdatePackMeta(id, pack.PackMetaPatch{
+		Group:           body.Group,
+		Notes:           body.Notes,
+		Description:     body.Description,
+		FactorioVersion: body.FactorioVersion,
+		LaunchWrapper:   body.LaunchWrapper,
+		LaunchArgs:      body.LaunchArgs,
+	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":          mf.ID,
-		"group":       mf.Group,
-		"notes":       mf.Notes,
-		"description": mf.Description,
+		"id":               mf.ID,
+		"group":            mf.Group,
+		"notes":            mf.Notes,
+		"description":      mf.Description,
+		"factorio_version": mf.FactorioVersion,
+		"launch_wrapper":   mf.LaunchWrapper,
+		"launch_args":      mf.LaunchArgs,
 	})
 }
 
@@ -157,4 +179,519 @@ func (s *Server) handleClearPackLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
+// --- Open Folder ---
+
+func openPathInFileManager(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", dir)
+	case "windows":
+		cmd = exec.Command("explorer", dir)
+	default:
+		cmd = exec.Command("xdg-open", dir)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
+}
+
+func (s *Server) handleOpenPackFolder(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	mf, err := s.mgr.LoadManifest(id)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var body struct {
+		Target string `json:"target"` // "pack", "mods", "logs", "saves"
+	}
+	_ = decodeJSON(r, &body)
+
+	var dir string
+	switch strings.ToLower(strings.TrimSpace(body.Target)) {
+	case "mods":
+		dir = s.mgr.PackModsDir(mf.ID)
+	case "logs":
+		dir = s.mgr.PackLogsDir(mf.ID)
+	case "saves":
+		if mf.IsolatedSaves {
+			dir = filepath.Join(s.mgr.PackInstanceDir(mf.ID), "saves")
+		} else if s.mgr.Config.FactorioDataDir != "" {
+			dir = filepath.Join(s.mgr.Config.FactorioDataDir, "saves")
+		} else {
+			dir = s.mgr.PackDir(mf.ID)
+		}
+	default:
+		dir = s.mgr.PackDir(mf.ID)
+	}
+	if err := openPathInFileManager(dir); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("open folder %s: %v", dir, err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"opened": dir})
+}
+
+func (s *Server) handleOpenGlobalFolder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target string `json:"target"` // "data", "pool", "packs", "factorio", "thumbnails"
+	}
+	_ = decodeJSON(r, &body)
+	var dir string
+	switch strings.ToLower(strings.TrimSpace(body.Target)) {
+	case "pool":
+		dir = s.mgr.Config.PoolDir()
+	case "packs":
+		dir = s.mgr.Config.PacksDir()
+	case "thumbnails":
+		dir = s.mgr.Config.ThumbnailsDir()
+	case "factorio":
+		dir = s.mgr.Config.FactorioDataDir
+	default:
+		dir = s.mgr.Config.DataDir
+	}
+	if dir == "" {
+		writeJSONError(w, http.StatusBadRequest, "directory not configured")
+		return
+	}
+	if err := openPathInFileManager(dir); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("open folder %s: %v", dir, err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"opened": dir})
+}
+
+// --- Export / Import / Sync-to-Save ---
+
+func defaultExportDir() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dl := filepath.Join(home, "Downloads")
+		if st, serr := os.Stat(dl); serr == nil && st.IsDir() {
+			return dl
+		}
+		return home
+	}
+	return os.TempDir()
+}
+
+func expandHomePath(p string) string {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "~/") || p == "~" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func (s *Server) handleExportPack(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	mf, err := s.mgr.LoadManifest(id)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var body struct {
+		Format       string `json:"format"`        // "json" or "bundle"
+		IncludeLocal bool   `json:"include_local"` // for bundle zip
+		OutPath      string `json:"out_path"`      // optional custom output file path
+	}
+	_ = decodeJSON(r, &body)
+
+	format := strings.ToLower(strings.TrimSpace(body.Format))
+	if format != "bundle" {
+		format = "json"
+	}
+	ext := ".fmmpack.json"
+	if format == "bundle" {
+		ext = ".fmmpack.zip"
+	}
+
+	outPath := expandHomePath(body.OutPath)
+	if outPath == "" {
+		outPath = filepath.Join(defaultExportDir(), mf.ID+ext)
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if format == "bundle" {
+		if err := s.mgr.ExportBundle(mf.ID, outPath, body.IncludeLocal); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		if err := s.mgr.ExportJSON(mf.ID, outPath); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	var sz int64
+	if st, serr := os.Stat(outPath); serr == nil {
+		sz = st.Size()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":     outPath,
+		"filename": filepath.Base(outPath),
+		"size":     sz,
+		"format":   format,
+	})
+}
+
+func (s *Server) handleImportPack(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	// Allow up to 64 MiB base64 uploads for saves / bundle zips.
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64*1024*1024))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Mode            string `json:"mode"`             // "file" (default) or "dir"
+		SrcPath         string `json:"src_path"`         // local file or directory path
+		FileName        string `json:"file_name"`        // uploaded file name (when using file_base64)
+		FileBase64      string `json:"file_base64"`      // base64-encoded uploaded file
+		PackName        string `json:"pack_name"`        // optional name override (required for dir mode)
+		FactorioVersion string `json:"factorio_version"` // optional for dir mode
+		DownloadPortal  *bool  `json:"download_portal"`  // default true
+	}
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(body.Mode))
+	downloadPortal := body.DownloadPortal == nil || *body.DownloadPortal
+
+	if mode == "dir" {
+		srcDir := expandHomePath(body.SrcPath)
+		if srcDir == "" {
+			srcDir = s.mgr.Config.FactorioModsDir()
+		}
+		packName := strings.TrimSpace(body.PackName)
+		if packName == "" {
+			packName = "Imported Mods"
+		}
+		if !s.tryStartJob("Importing mods folder into " + packName) {
+			writeJSONError(w, http.StatusConflict, "another background operation is running")
+			return
+		}
+		go func() {
+			mf, warns, ierr := s.mgr.ImportModsDirWithProgress(packName, srcDir, strings.TrimSpace(body.FactorioVersion), func(done, total int, item string) {
+				s.updateJobProgress(done, total, item)
+			})
+			if ierr != nil {
+				s.finishJob("error", "Import folder failed: "+ierr.Error())
+				return
+			}
+			msg := fmt.Sprintf("Imported %q (%d mods).", mf.Name, len(mf.Mods))
+			if len(warns) > 0 {
+				msg += fmt.Sprintf(" (%d warnings)", len(warns))
+			}
+			s.finishJob("success", msg)
+		}()
+		writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+		return
+	}
+
+	// File mode: either a local path or an uploaded base64 file.
+	srcPath := expandHomePath(body.SrcPath)
+	cleanupTmp := ""
+	if srcPath == "" && strings.TrimSpace(body.FileBase64) != "" {
+		raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(body.FileBase64))
+		if derr != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid base64 file payload")
+			return
+		}
+		tmpDir, terr := os.MkdirTemp("", "fmm-import-*")
+		if terr != nil {
+			writeJSONError(w, http.StatusInternalServerError, terr.Error())
+			return
+		}
+		fname := filepath.Base(strings.TrimSpace(body.FileName))
+		if fname == "" || fname == "." || fname == "/" {
+			fname = "import.fmmpack.json"
+		}
+		srcPath = filepath.Join(tmpDir, fname)
+		if werr := os.WriteFile(srcPath, raw, 0o600); werr != nil {
+			_ = os.RemoveAll(tmpDir)
+			writeJSONError(w, http.StatusInternalServerError, werr.Error())
+			return
+		}
+		cleanupTmp = tmpDir
+	}
+	if srcPath == "" {
+		writeJSONError(w, http.StatusBadRequest, "provide a file or local path to import")
+		return
+	}
+	if _, serr := os.Stat(srcPath); serr != nil {
+		if cleanupTmp != "" {
+			_ = os.RemoveAll(cleanupTmp)
+		}
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("source file not accessible: %v", serr))
+		return
+	}
+
+	if !s.tryStartJob("Importing " + filepath.Base(srcPath)) {
+		if cleanupTmp != "" {
+			_ = os.RemoveAll(cleanupTmp)
+		}
+		writeJSONError(w, http.StatusConflict, "another background operation is running")
+		return
+	}
+	go func() {
+		if cleanupTmp != "" {
+			defer os.RemoveAll(cleanupTmp)
+		}
+		sum, ierr := s.mgr.ImportPack(context.Background(), srcPath, strings.TrimSpace(body.PackName), downloadPortal, func(modName string, dl, tot int64) {
+			if tot > 0 {
+				s.updateJobProgress(int(dl/1024), int(tot/1024), modName)
+			} else {
+				s.updateJobProgress(0, 0, modName)
+			}
+		})
+		if ierr != nil {
+			s.finishJob("error", "Import failed: "+ierr.Error())
+			return
+		}
+		s.finishJob("success", fmt.Sprintf("Imported %q (%d mods from %s).", sum.Manifest.Name, len(sum.Manifest.Mods), sum.SourceType))
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+}
+
+func (s *Server) handleListFactorioSaves(w http.ResponseWriter, r *http.Request) {
+	type saveOption struct {
+		Name    string    `json:"name"`
+		Path    string    `json:"path"`
+		Source  string    `json:"source"` // "global" or "isolated"
+		Size    int64     `json:"size"`
+		ModTime time.Time `json:"mod_time"`
+	}
+	var out []saveOption
+	seen := make(map[string]bool)
+
+	scanDir := func(dir, source string) {
+		if dir == "" {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".zip") {
+				continue
+			}
+			p := filepath.Join(dir, e.Name())
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			if fi, ierr := e.Info(); ierr == nil {
+				out = append(out, saveOption{
+					Name:    e.Name(),
+					Path:    p,
+					Source:  source,
+					Size:    fi.Size(),
+					ModTime: fi.ModTime(),
+				})
+			}
+		}
+	}
+
+	if packID := strings.TrimSpace(r.URL.Query().Get("pack")); packID != "" {
+		scanDir(filepath.Join(s.mgr.PackInstanceDir(packID), "saves"), "isolated")
+	}
+	if s.mgr.Config.FactorioDataDir != "" {
+		scanDir(filepath.Join(s.mgr.Config.FactorioDataDir, "saves"), "global")
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+	writeJSON(w, http.StatusOK, map[string]any{"saves": out})
+}
+
+func (s *Server) handleSyncSave(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.mgr.LoadManifest(id); err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	defer r.Body.Close()
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64*1024*1024))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		SavePath        string `json:"save_path"`
+		FileName        string `json:"file_name"`
+		FileBase64      string `json:"file_base64"`
+		ExactVersions   *bool  `json:"exact_versions"`
+		DownloadMissing *bool  `json:"download_missing"`
+		PinMatched      bool   `json:"pin_matched"`
+	}
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	savePath := expandHomePath(body.SavePath)
+	cleanupTmp := ""
+	if savePath == "" && strings.TrimSpace(body.FileBase64) != "" {
+		raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(body.FileBase64))
+		if derr != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid base64 save file")
+			return
+		}
+		tmpDir, terr := os.MkdirTemp("", "fmm-save-*")
+		if terr != nil {
+			writeJSONError(w, http.StatusInternalServerError, terr.Error())
+			return
+		}
+		fname := filepath.Base(strings.TrimSpace(body.FileName))
+		if fname == "" || !strings.HasSuffix(strings.ToLower(fname), ".zip") {
+			fname = "save.zip"
+		}
+		savePath = filepath.Join(tmpDir, fname)
+		if werr := os.WriteFile(savePath, raw, 0o600); werr != nil {
+			_ = os.RemoveAll(tmpDir)
+			writeJSONError(w, http.StatusInternalServerError, werr.Error())
+			return
+		}
+		cleanupTmp = tmpDir
+	}
+	if savePath == "" {
+		writeJSONError(w, http.StatusBadRequest, "select a Factorio .zip save file to sync with")
+		return
+	}
+	if _, serr := os.Stat(savePath); serr != nil {
+		if cleanupTmp != "" {
+			_ = os.RemoveAll(cleanupTmp)
+		}
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("save file not accessible: %v", serr))
+		return
+	}
+
+	opts := pack.SyncSaveOptions{
+		ExactVersions:   body.ExactVersions == nil || *body.ExactVersions,
+		DownloadMissing: body.DownloadMissing == nil || *body.DownloadMissing,
+		PinMatched:      body.PinMatched,
+	}
+
+	if !s.tryStartJob("Syncing " + id + " to " + filepath.Base(savePath)) {
+		if cleanupTmp != "" {
+			_ = os.RemoveAll(cleanupTmp)
+		}
+		writeJSONError(w, http.StatusConflict, "another background operation is running")
+		return
+	}
+	go func() {
+		if cleanupTmp != "" {
+			defer os.RemoveAll(cleanupTmp)
+		}
+		res, serr := s.mgr.SyncPackToSave(context.Background(), id, savePath, opts, func(modName string, dl, tot int64) {
+			if tot > 0 {
+				s.updateJobProgress(int(dl/1024), int(tot/1024), modName)
+			} else {
+				s.updateJobProgress(0, 0, modName)
+			}
+		})
+		if serr != nil {
+			s.finishJob("error", "Sync to save failed: "+serr.Error())
+			return
+		}
+		s.finishJob("success", fmt.Sprintf("Synced to save (%d mods): %d enabled, %d disabled, %d installed, %d version-matched.",
+			res.SaveModCount, len(res.Enabled), len(res.Disabled), len(res.Installed), len(res.VersionChanged)))
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
+}
+
+// --- Interactive Crash Bisect ---
+
+func (s *Server) handleBisectStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	st, err := s.mgr.BisectStatus(id)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":          st != nil,
+		"state":           st,
+		"steps_remaining": st.EstimatedStepsRemaining(),
+	})
+}
+
+func (s *Server) handleBisectStart(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		KeepMods []string `json:"keep_mods"`
+	}
+	_ = decodeJSON(r, &body)
+	st, err := s.mgr.BisectStart(id, body.KeepMods)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":          true,
+		"state":           st,
+		"steps_remaining": st.EstimatedStepsRemaining(),
+	})
+}
+
+func (s *Server) handleBisectStep(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Verdict string `json:"verdict"` // "good" or "bad"
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st, err := s.mgr.BisectStep(id, body.Verdict)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":          true,
+		"state":           st,
+		"steps_remaining": st.EstimatedStepsRemaining(),
+	})
+}
+
+func (s *Server) handleBisectReset(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.mgr.BisectReset(id); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"active": false})
+}
+
+// --- Pack-to-Pack Diff ---
+
+func (s *Server) handleDiffPacks(w http.ResponseWriter, r *http.Request) {
+	left := r.PathValue("id")
+	right := r.PathValue("other")
+	rep, err := s.mgr.DiffPacks(left, right)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }

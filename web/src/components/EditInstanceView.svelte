@@ -7,6 +7,7 @@
     GitFork,
     History,
     Sliders,
+    SlidersHorizontal,
     HeartPulse,
     Play,
     ChevronDown,
@@ -19,6 +20,7 @@
   import ModsView from './ModsView.svelte';
   import LogsView from './LogsView.svelte';
   import NotesView from './NotesView.svelte';
+  import InstanceOptionsView from './InstanceOptionsView.svelte';
   import DepsGraphView from './DepsGraphView.svelte';
   import SnapshotsView from './SnapshotsView.svelte';
   import SettingsView from './SettingsView.svelte';
@@ -68,6 +70,7 @@
     { id: 'mods', label: 'Mods', icon: Boxes },
     { id: 'logs', label: 'Factorio Log', icon: ScrollText },
     { id: 'notes', label: 'Notes', icon: FileText },
+    { id: 'options', label: 'Instance', icon: SlidersHorizontal },
     { id: 'deps', label: 'Deps Graph', icon: GitFork },
     { id: 'snaps', label: 'Snapshots', icon: History },
     { id: 'settings', label: 'Mod Settings', icon: Sliders },
@@ -249,6 +252,8 @@
         <LogsView />
       {:else if store.packTab === 'notes'}
         <NotesView />
+      {:else if store.packTab === 'options'}
+        <InstanceOptionsView />
       {:else if store.packTab === 'deps'}
         <DepsGraphView />
       {:else if store.packTab === 'snaps'}

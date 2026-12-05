@@ -486,3 +486,69 @@ func TestWebPackIconsNotesLogsAndTheme(t *testing.T) {
 		t.Fatalf("expected state.json to preserve both theme and active_pack, got: %s (err=%v)", string(rawState), err)
 	}
 }
+
+func TestWebExportDiffBisectAndInstanceMeta(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	mfA, err := mgr.CreatePack("Pack Alpha", "2.0", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mfB, err := mgr.CreatePack("Pack Beta", "2.1", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Update per-pack factorio_version, launch_wrapper & launch_args
+	recMeta := doJSON(t, h, http.MethodPost, "/api/packs/"+mfA.ID+"/meta", map[string]any{
+		"factorio_version": "2.1",
+		"launch_wrapper":   "direct",
+		"launch_args":      "--verbose",
+	}, "http://127.0.0.1:4777")
+	if recMeta.Code != http.StatusOK {
+		t.Fatalf("POST meta failed: %d %s", recMeta.Code, recMeta.Body.String())
+	}
+	reloadedA, err := mgr.LoadManifest(mfA.ID)
+	if err != nil || reloadedA.FactorioVersion != "2.1" || reloadedA.LaunchWrapper != "direct" || reloadedA.LaunchArgs != "--verbose" {
+		t.Fatalf("unexpected updated pack meta: %+v err=%v", reloadedA, err)
+	}
+
+	// 2. Export JSON & Bundle ZIP
+	outJSON := filepath.Join(t.TempDir(), "alpha.fmmpack.json")
+	recExp := doJSON(t, h, http.MethodPost, "/api/packs/"+mfA.ID+"/export", map[string]any{
+		"format":   "json",
+		"out_path": outJSON,
+	}, "http://127.0.0.1:4777")
+	if recExp.Code != http.StatusOK {
+		t.Fatalf("POST export json failed: %d %s", recExp.Code, recExp.Body.String())
+	}
+	if _, err := os.Stat(outJSON); err != nil {
+		t.Fatalf("expected exported file %s: %v", outJSON, err)
+	}
+
+	// 3. Pack-to-Pack Diff
+	recDiff := doJSON(t, h, http.MethodGet, "/api/packs/"+mfA.ID+"/diff/"+mfB.ID, nil, "")
+	if recDiff.Code != http.StatusOK {
+		t.Fatalf("GET pack diff failed: %d %s", recDiff.Code, recDiff.Body.String())
+	}
+
+	// 4. List Factorio saves endpoint
+	savesDir := filepath.Join(mgr.Config.FactorioDataDir, "saves")
+	if err := os.MkdirAll(savesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(savesDir, "coop.zip"), []byte("zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recSaves := doJSON(t, h, http.MethodGet, "/api/factorio/saves?pack="+mfA.ID, nil, "")
+	if recSaves.Code != http.StatusOK || !strings.Contains(recSaves.Body.String(), "coop.zip") {
+		t.Fatalf("GET factorio saves failed: %d %s", recSaves.Code, recSaves.Body.String())
+	}
+
+	// 5. Bisect status (inactive)
+	recBisect := doJSON(t, h, http.MethodGet, "/api/packs/"+mfA.ID+"/bisect", nil, "")
+	if recBisect.Code != http.StatusOK || !strings.Contains(recBisect.Body.String(), `"active":false`) {
+		t.Fatalf("GET bisect status failed: %d %s", recBisect.Code, recBisect.Body.String())
+	}
+}

@@ -15,6 +15,10 @@
     Wrench,
     ImagePlus,
     FolderTree,
+    FolderOpen,
+    Upload,
+    GitCompare,
+    RefreshCw,
     ScrollText,
     FileText,
     X,
@@ -34,18 +38,26 @@
   let collapsedGroups = $state<Record<string, boolean>>({});
   let launchMenuOpen = $state(false);
   let launchMenuEl = $state<HTMLDivElement | null>(null);
+  let folderMenuOpen = $state(false);
+  let folderMenuEl = $state<HTMLDivElement | null>(null);
   let iconInputEl = $state<HTMLInputElement | null>(null);
   let brokenPackIcons = $state<Record<string, boolean>>({});
 
   $effect(() => {
-    if (!launchMenuOpen) return;
+    if (!launchMenuOpen && !folderMenuOpen) return;
     const onDocClick = (ev: MouseEvent) => {
-      if (launchMenuEl && !launchMenuEl.contains(ev.target as Node)) {
+      if (launchMenuOpen && launchMenuEl && !launchMenuEl.contains(ev.target as Node)) {
         launchMenuOpen = false;
+      }
+      if (folderMenuOpen && folderMenuEl && !folderMenuEl.contains(ev.target as Node)) {
+        folderMenuOpen = false;
       }
     };
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') launchMenuOpen = false;
+      if (ev.key === 'Escape') {
+        launchMenuOpen = false;
+        folderMenuOpen = false;
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKey);
@@ -54,6 +66,17 @@
       document.removeEventListener('keydown', onKey);
     };
   });
+
+  async function handleOpenFolder(target: 'pack' | 'mods' | 'logs' | 'saves' = 'pack') {
+    if (!selectedPack) return;
+    folderMenuOpen = false;
+    try {
+      const res = await api.openPackFolder(selectedPack.ID, target);
+      store.notify(`Opened ${res.opened}`, 'info');
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
 
   // Group packs by custom Prism Group first, or fall back to Factorio version
   const groupedPacks = $derived.by(() => {
@@ -494,6 +517,86 @@
             </button>
           {/if}
         </div>
+
+        <!-- Prism Split Folder Action -->
+        <div class="relative" bind:this={folderMenuEl}>
+          <div class="flex items-center">
+            <button
+              onclick={() => handleOpenFolder('pack')}
+              class="flex h-7 flex-1 items-center gap-2.5 px-3 text-left font-mono text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] transition cursor-pointer"
+              title="Open modpack folder in file manager"
+            >
+              <FolderOpen class="h-3.5 w-3.5 shrink-0 text-[var(--t-muted)]" />
+              <span>Folder</span>
+            </button>
+            <button
+              onclick={() => (folderMenuOpen = !folderMenuOpen)}
+              aria-label="Choose folder to open"
+              class="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--t-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)] transition cursor-pointer"
+              title="Open Pack, Mods, Logs, or Saves folder"
+            >
+              <ChevronDown class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {#if folderMenuOpen}
+            <div
+              class="absolute right-2 left-2 top-full z-40 mt-0.5 rounded-[4px] border border-[var(--t-border)] bg-[var(--t-bg)] p-1 shadow-xl"
+            >
+              <button
+                onclick={() => handleOpenFolder('pack')}
+                class="flex w-full items-center gap-2 rounded-[3px] px-2 py-1 text-left font-mono text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+              >
+                Pack Folder
+              </button>
+              <button
+                onclick={() => handleOpenFolder('mods')}
+                class="flex w-full items-center gap-2 rounded-[3px] px-2 py-1 text-left font-mono text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+              >
+                Mods Folder
+              </button>
+              <button
+                onclick={() => handleOpenFolder('logs')}
+                class="flex w-full items-center gap-2 rounded-[3px] px-2 py-1 text-left font-mono text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+              >
+                Logs Folder
+              </button>
+              <button
+                onclick={() => handleOpenFolder('saves')}
+                class="flex w-full items-center gap-2 rounded-[3px] px-2 py-1 text-left font-mono text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+              >
+                Saves Folder
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        <button
+          onclick={() => (store.modal = { type: 'export-pack' })}
+          class="flex h-7 w-full items-center gap-2.5 px-3 text-left font-mono text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] transition cursor-pointer"
+        >
+          <Upload class="h-3.5 w-3.5 shrink-0 text-[var(--t-muted)]" />
+          <span>Export</span>
+        </button>
+
+        <button
+          onclick={() => (store.modal = { type: 'sync-save' })}
+          class="flex h-7 w-full items-center gap-2.5 px-3 text-left font-mono text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] transition cursor-pointer"
+          title="Match this pack's mods and versions to a Factorio .zip save"
+        >
+          <RefreshCw class="h-3.5 w-3.5 shrink-0 text-[var(--t-muted)]" />
+          <span>Sync to Save</span>
+        </button>
+
+        {#if packs.length >= 2}
+          <button
+            onclick={() => store.openPackDiffModal()}
+            class="flex h-7 w-full items-center gap-2.5 px-3 text-left font-mono text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] transition cursor-pointer"
+            title="Compare mods & settings with another modpack"
+          >
+            <GitCompare class="h-3.5 w-3.5 shrink-0 text-[var(--t-muted)]" />
+            <span>Compare</span>
+          </button>
+        {/if}
 
         <button
           onclick={() => store.openUpdatesModal()}

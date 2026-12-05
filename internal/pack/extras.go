@@ -119,20 +119,46 @@ func (m *Manager) ClearPackIcon(packID string) error {
 	return nil
 }
 
-// UpdatePackMeta updates optional user metadata fields (group, notes, description) on a pack.
-func (m *Manager) UpdatePackMeta(packID string, group, notes, description *string) (*Manifest, error) {
+// PackMetaPatch holds optional fields to update on a pack's manifest.
+type PackMetaPatch struct {
+	Group           *string
+	Notes           *string
+	Description     *string
+	FactorioVersion *string
+	LaunchWrapper   *string
+	LaunchArgs      *string
+}
+
+// UpdatePackMeta updates optional user metadata fields on a pack manifest.
+func (m *Manager) UpdatePackMeta(packID string, patch PackMetaPatch) (*Manifest, error) {
 	mf, err := m.LoadManifest(packID)
 	if err != nil {
 		return nil, err
 	}
-	if group != nil {
-		mf.Group = strings.TrimSpace(*group)
+	if patch.Group != nil {
+		mf.Group = strings.TrimSpace(*patch.Group)
 	}
-	if notes != nil {
-		mf.Notes = *notes
+	if patch.Notes != nil {
+		mf.Notes = *patch.Notes
 	}
-	if description != nil {
-		mf.Description = strings.TrimSpace(*description)
+	if patch.Description != nil {
+		mf.Description = strings.TrimSpace(*patch.Description)
+	}
+	if patch.FactorioVersion != nil {
+		v := strings.TrimSpace(*patch.FactorioVersion)
+		if v != "" {
+			mf.FactorioVersion = v
+		}
+	}
+	if patch.LaunchWrapper != nil {
+		lw := strings.TrimSpace(*patch.LaunchWrapper)
+		if strings.EqualFold(lw, "default") {
+			lw = ""
+		}
+		mf.LaunchWrapper = lw
+	}
+	if patch.LaunchArgs != nil {
+		mf.LaunchArgs = strings.TrimSpace(*patch.LaunchArgs)
 	}
 	if err := m.saveManifest(mf); err != nil {
 		return nil, err

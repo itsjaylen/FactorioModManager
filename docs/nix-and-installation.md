@@ -25,7 +25,7 @@ Add FMM to your flake inputs:
 
 ### Home Manager (Declarative Config + Optional Desktop App)
 
-Because FMM stores mutable runtime state (`active_pack`) separately in `<data_dir>/state.json`, Home Manager can safely manage `~/.config/fmm/config.json` as a read-only symlink into `/nix/store`:
+Because FMM stores mutable runtime state (`active_pack`, plus live UI theme selections) separately in `<data_dir>/state.json`, Home Manager can safely manage `~/.config/fmm/config.json` as a read-only symlink into `/nix/store`:
 
 ```nix
 { pkgs, inputs, ... }: {
@@ -109,7 +109,7 @@ Because FMM stores mutable runtime state (`active_pack`) separately in `<data_di
 
 ### NixOS Factorio Launch Compatibility
 
-Factorio 2.1's Steam install uses a `#!/bin/bash` multi-arch shim at `bin/x64/factorio`, which fails with `no such file or directory` on NixOS if invoked directly. By default (`launch_wrapper = ""`), FMM automatically detects NixOS and wraps launches with `steam-run` (setting `SteamAppId=427520` so `--mod-directory` is preserved), falling back to `bin/x64_/factorio` / `bin/arm64/factorio` or `steam -applaunch 427520` if `steam-run` is unavailable. You can also override per launch with `fmm pack launch <pack> --via steam|direct|auto` or the **Play ▾** dropdown in the Web/Desktop UI.
+Factorio 2.1's Steam install uses a `#!/bin/bash` multi-arch shim at `bin/x64/factorio`, which fails with `no such file or directory` on NixOS if invoked directly. By default (`launch_wrapper = ""`), FMM automatically detects NixOS and wraps launches with `steam-run` (setting `SteamAppId=427520` so `--mod-directory` is preserved), falling back to `bin/x64_/factorio` / `bin/arm64/factorio` or `steam -applaunch 427520` if `steam-run` is unavailable. You can also override per launch with `fmm pack launch <pack> --via steam|direct|auto`, the **Launch ▾** dropdown in the Web/Desktop UI, or per-pack in **Edit → Instance**.
 
 ### NixOS System-Wide Module
 

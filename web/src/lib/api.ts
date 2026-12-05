@@ -1,7 +1,9 @@
 import type {
+  BisectStatusResponse,
   DepGraphResponse,
   DiagnoseReport,
   DiffReport,
+  FactorioSaveOption,
   JobState,
   OverviewResponse,
   PackDetailResponse,
@@ -80,12 +82,26 @@ export const api = {
     }),
   deletePackIcon: (id: string) =>
     request<{ has_icon: boolean }>('DELETE', `/api/packs/${encodeURIComponent(id)}/icon`),
-  updatePackMeta: (id: string, payload: { group?: string; notes?: string; description?: string }) =>
-    request<{ id: string; group: string; notes: string; description: string }>(
-      'POST',
-      `/api/packs/${encodeURIComponent(id)}/meta`,
-      payload
-    ),
+  updatePackMeta: (
+    id: string,
+    payload: {
+      group?: string;
+      notes?: string;
+      description?: string;
+      factorio_version?: string;
+      launch_wrapper?: string;
+      launch_args?: string;
+    }
+  ) =>
+    request<{
+      id: string;
+      group: string;
+      notes: string;
+      description: string;
+      factorio_version: string;
+      launch_wrapper: string;
+      launch_args: string;
+    }>('POST', `/api/packs/${encodeURIComponent(id)}/meta`, payload),
   listPackLogs: (id: string) =>
     request<{ logs: PackLogInfo[]; logs_dir: string }>('GET', `/api/packs/${encodeURIComponent(id)}/logs`),
   readPackLog: (id: string, file?: string) => {
@@ -94,6 +110,58 @@ export const api = {
   },
   clearPackLogs: (id: string) =>
     request<{ removed: number }>('DELETE', `/api/packs/${encodeURIComponent(id)}/logs`),
+  openPackFolder: (id: string, target: 'pack' | 'mods' | 'logs' | 'saves' = 'pack') =>
+    request<{ opened: string }>('POST', `/api/packs/${encodeURIComponent(id)}/open-folder`, { target }),
+  openGlobalFolder: (target: 'data' | 'pool' | 'packs' | 'factorio' | 'thumbnails') =>
+    request<{ opened: string }>('POST', '/api/open-folder', { target }),
+  exportPack: (
+    id: string,
+    payload: { format: 'json' | 'bundle'; include_local?: boolean; out_path?: string }
+  ) =>
+    request<{ path: string; filename: string; size: number; format: string }>(
+      'POST',
+      `/api/packs/${encodeURIComponent(id)}/export`,
+      payload
+    ),
+  importPack: (payload: {
+    mode: 'file' | 'dir';
+    src_path?: string;
+    file_name?: string;
+    file_base64?: string;
+    pack_name?: string;
+    factorio_version?: string;
+    download_portal?: boolean;
+  }) => request<{ started: boolean }>('POST', '/api/packs/import', payload),
+  listFactorioSaves: (packId?: string) => {
+    const q = packId ? `?pack=${encodeURIComponent(packId)}` : '';
+    return request<{ saves: FactorioSaveOption[] }>('GET', `/api/factorio/saves${q}`);
+  },
+  syncSave: (
+    id: string,
+    payload: {
+      save_path?: string;
+      file_name?: string;
+      file_base64?: string;
+      exact_versions?: boolean;
+      download_missing?: boolean;
+      pin_matched?: boolean;
+    }
+  ) => request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/sync-save`, payload),
+  bisectStatus: (id: string) =>
+    request<BisectStatusResponse>('GET', `/api/packs/${encodeURIComponent(id)}/bisect`),
+  bisectStart: (id: string, keep_mods?: string[]) =>
+    request<BisectStatusResponse>('POST', `/api/packs/${encodeURIComponent(id)}/bisect/start`, {
+      keep_mods: keep_mods || [],
+    }),
+  bisectStep: (id: string, verdict: 'good' | 'bad') =>
+    request<BisectStatusResponse>('POST', `/api/packs/${encodeURIComponent(id)}/bisect/step`, { verdict }),
+  bisectReset: (id: string) =>
+    request<{ active: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/bisect/reset`),
+  diffPacks: (leftId: string, rightId: string) =>
+    request<DiffReport>(
+      'GET',
+      `/api/packs/${encodeURIComponent(leftId)}/diff/${encodeURIComponent(rightId)}`
+    ),
 
   fixDeps: (id: string) => request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/fix-deps`),
   checkUpdates: (id: string) =>
