@@ -1,5 +1,5 @@
 export type NavSection = 'instances' | 'edit' | 'portal' | 'pool' | 'config';
-export type PackTab = 'mods' | 'logs' | 'notes' | 'options' | 'deps' | 'snaps' | 'settings' | 'health';
+export type PackTab = 'mods' | 'saves' | 'logs' | 'notes' | 'options' | 'deps' | 'snaps' | 'settings' | 'health';
 export type ToastLevel = 'info' | 'success' | 'warn' | 'error';
 
 export interface JobState {
@@ -30,7 +30,20 @@ export interface PackSummary {
   IconUpdatedAt?: number;
   IsolatedSaves: boolean;
   IsActive: boolean;
+  FactorioBinary?: string;
+  LastPlayed?: string;
+  PlaytimeSeconds?: number;
+  Running?: boolean;
+  RunningPID?: number;
   UpdatedAt: string;
+}
+
+export interface RunningInstance {
+  pack_id: string;
+  pid: number;
+  started_at: string;
+  via: string;
+  log_path?: string;
 }
 
 export interface PoolStats {
@@ -126,6 +139,7 @@ export interface OverviewResponse {
   factorio_version: string;
   factorio_running: boolean;
   factorio_pid: number;
+  running_packs?: Record<string, RunningInstance>;
   username: string;
   credentials_src: string;
   link_mode: string;
@@ -151,12 +165,42 @@ export interface PackManifest {
   group?: string;
   notes?: string;
   icon_file?: string;
+  factorio_binary?: string;
   launch_wrapper?: string;
   launch_args?: string;
   factorio_version: string;
   isolated_saves?: boolean;
+  last_played?: string;
+  playtime_seconds?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface SaveCompat {
+  parsed: boolean;
+  parse_error?: string;
+  factorio_version?: string;
+  save_mod_count: number;
+  compatible: boolean;
+  missing?: string[];
+  disabled?: string[];
+  extra?: string[];
+  version_mismatch?: string[];
+}
+
+export interface SaveDetail {
+  name: string;
+  path: string;
+  source: 'isolated' | 'global';
+  size: number;
+  mod_time: string;
+  compat: SaveCompat;
+}
+
+export interface ShortcutResult {
+  path: string;
+  target: string;
+  platform: string;
 }
 
 export interface FactorioSaveOption {
@@ -268,6 +312,7 @@ export interface SaveInfo {
 export interface PackDetailResponse {
   manifest: PackManifest;
   is_active: boolean;
+  running?: RunningInstance | null;
   has_icon?: boolean;
   icon_updated_at?: number;
   mods: ModView[];

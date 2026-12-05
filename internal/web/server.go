@@ -56,6 +56,15 @@ func NewServer(mgr *pack.Manager) *Server {
 		thumbs:      NewThumbnailCache(mgr.Config.ThumbnailsDir(), mgr.Config.Web.EffectiveThumbnailCacheBytes()),
 		subscribers: make(map[chan JobState]struct{}),
 	}
+	mgr.SetRunEventHandler(func(packID string, running bool, pid int, exitErr error) {
+		if running {
+			s.emitNotice("info", fmt.Sprintf("Factorio started for %s (PID %d).", packID, pid))
+		} else if exitErr != nil {
+			s.emitNotice("warn", fmt.Sprintf("Factorio exited for %s (%v).", packID, exitErr))
+		} else {
+			s.emitNotice("info", fmt.Sprintf("Factorio closed for %s.", packID))
+		}
+	})
 	s.registerRoutes()
 	return s
 }
@@ -163,6 +172,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/packs/{id}", s.handleDeletePack)
 	s.mux.HandleFunc("POST /api/packs/{id}/activate", s.handleActivatePack)
 	s.mux.HandleFunc("POST /api/packs/{id}/launch", s.handleLaunchPack)
+	s.mux.HandleFunc("POST /api/packs/{id}/kill", s.handleKillPack)
+	s.mux.HandleFunc("POST /api/packs/{id}/shortcut", s.handleCreateShortcut)
+	s.mux.HandleFunc("GET /api/packs/{id}/saves", s.handleInspectPackSaves)
+	s.mux.HandleFunc("POST /api/packs/{id}/saves/backup", s.handleBackupPackSave)
+	s.mux.HandleFunc("POST /api/packs/{id}/saves/delete", s.handleDeletePackSave)
 	s.mux.HandleFunc("POST /api/packs/{id}/clone", s.handleClonePack)
 	s.mux.HandleFunc("POST /api/packs/{id}/isolated-saves", s.handleIsolatedSaves)
 	s.mux.HandleFunc("POST /api/packs/{id}/fix-deps", s.handleFixDeps)
@@ -191,6 +205,7 @@ func (s *Server) registerRoutes() {
 
 	// Mods (handlers_mods.go)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/install", s.handleInstallMods)
+	s.mux.HandleFunc("POST /api/packs/{id}/mods/local", s.handleAddLocalMod)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/bulk", s.handleBulkMods)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/prune-orphans", s.handlePruneOrphans)
 	s.mux.HandleFunc("POST /api/packs/{id}/mods/{mod}/toggle", s.handleToggleMod)

@@ -29,6 +29,7 @@ func (s *Server) handlePortalSearch(w http.ResponseWriter, r *http.Request) {
 	mods, total, err := s.mgr.Portal.Search(r.Context(), portal.SearchOptions{
 		Query:           q.Get("q"),
 		Category:        q.Get("category"),
+		Tag:             q.Get("tag"),
 		FactorioVersion: q.Get("version"),
 		SortBy:          sortBy,
 		Limit:           80,

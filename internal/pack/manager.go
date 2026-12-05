@@ -23,11 +23,20 @@ import (
 	"github.com/jaylen/factorio-modpackmanager/internal/resolver"
 )
 
+type runningProc struct {
+	info RunningInstance
+	cmd  *exec.Cmd
+}
+
 // Manager manages Prism-style isolated Factorio modpacks, a deduplicated Mod Cache Pool, and Factorio integration.
 type Manager struct {
 	Config *config.Config
 	Portal *portal.Service
 	Pool   *pool.Pool
+
+	runMu      sync.RWMutex
+	running    map[string]*runningProc
+	onRunEvent func(packID string, running bool, pid int, exitErr error)
 }
 
 // NewManager creates a new modpack manager backed by a shared Mod Cache Pool.
@@ -42,10 +51,52 @@ func NewManager(cfg *config.Config, portalSvc *portal.Service) *Manager {
 		factorio.RegisterBuiltinMods(names...)
 	}
 	return &Manager{
-		Config: cfg,
-		Portal: portalSvc,
-		Pool:   pool.New(cfg.PoolDir(), cfg.DownloadsDir()),
+		Config:  cfg,
+		Portal:  portalSvc,
+		Pool:    pool.New(cfg.PoolDir(), cfg.DownloadsDir()),
+		running: make(map[string]*runningProc),
 	}
+}
+
+// SetRunEventHandler registers a callback invoked whenever an FMM-launched Factorio process starts or exits.
+func (m *Manager) SetRunEventHandler(fn func(packID string, running bool, pid int, exitErr error)) {
+	m.runMu.Lock()
+	m.onRunEvent = fn
+	m.runMu.Unlock()
+}
+
+// RunningInstances returns a snapshot of all currently running FMM-launched Factorio instances.
+func (m *Manager) RunningInstances() map[string]RunningInstance {
+	m.runMu.RLock()
+	defer m.runMu.RUnlock()
+	out := make(map[string]RunningInstance, len(m.running))
+	for id, rp := range m.running {
+		out[id] = rp.info
+	}
+	return out
+}
+
+// IsPackRunning checks if packID has an active Factorio process tracked by FMM.
+func (m *Manager) IsPackRunning(packID string) (RunningInstance, bool) {
+	id := SanitizeID(packID)
+	m.runMu.RLock()
+	defer m.runMu.RUnlock()
+	if rp, ok := m.running[id]; ok {
+		return rp.info, true
+	}
+	return RunningInstance{}, false
+}
+
+// KillPack terminates a running FMM-launched Factorio instance for packID.
+func (m *Manager) KillPack(packID string) error {
+	id := SanitizeID(packID)
+	m.runMu.RLock()
+	rp, ok := m.running[id]
+	m.runMu.RUnlock()
+	if !ok || rp == nil || rp.cmd == nil || rp.cmd.Process == nil {
+		return fmt.Errorf("modpack %q is not currently running under FMM", id)
+	}
+	return terminateProcess(rp.cmd)
 }
 
 var nonIDChars = regexp.MustCompile(`[^a-z0-9_-]+`)
@@ -246,6 +297,7 @@ func (m *Manager) ListPacks() ([]PackSummary, error) {
 			settingsSize = st.Size()
 		}
 		iconPath, _, iconUpdated := m.PackIconPath(mf.ID)
+		runInst, isRun := m.IsPackRunning(mf.ID)
 		packs = append(packs, PackSummary{
 			ID:              mf.ID,
 			Name:            mf.Name,
@@ -263,6 +315,11 @@ func (m *Manager) ListPacks() ([]PackSummary, error) {
 			IconUpdatedAt:   iconUpdated,
 			IsolatedSaves:   mf.IsolatedSaves,
 			IsActive:        m.Config.ActivePack == mf.ID,
+			FactorioBinary:  mf.FactorioBinary,
+			LastPlayed:      mf.LastPlayed,
+			PlaytimeSeconds: mf.PlaytimeSeconds,
+			Running:         isRun,
+			RunningPID:      runInst.PID,
 			UpdatedAt:       mf.UpdatedAt,
 		})
 	}
@@ -1875,22 +1932,27 @@ func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArg
 	if strings.TrimSpace(wrapperOverride) != "" {
 		wrapper = strings.TrimSpace(wrapperOverride)
 	}
-	plan, err := ResolveLaunchPlan(m.Config.FactorioBinary, args, wrapper)
+	factorioBin := strings.TrimSpace(mf.FactorioBinary)
+	if factorioBin == "" {
+		factorioBin = m.Config.FactorioBinary
+	}
+	plan, err := ResolveLaunchPlan(factorioBin, args, wrapper)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(plan.Program, plan.Args...)
+	prepareCmdProcessGroup(cmd)
 	if len(plan.ExtraEnv) > 0 {
 		cmd.Env = mergeEnv(os.Environ(), plan.ExtraEnv)
 	}
 
 	// Capture stdout/stderr into a dedicated per-pack launch log (<pack>/logs/launch-*.log).
-	logFile, _, logErr := m.createPackLaunchLog(mf.ID)
+	logFile, logPath, logErr := m.createPackLaunchLog(mf.ID)
+	viaLabel := wrapper
+	if viaLabel == "" {
+		viaLabel = "auto"
+	}
 	if logErr == nil && logFile != nil {
-		viaLabel := wrapper
-		if viaLabel == "" {
-			viaLabel = "auto"
-		}
 		_, _ = fmt.Fprintf(logFile, "=== FMM Launch: %s (%s) | %s | via=%s ===\n=== Command: %s %s ===\n\n",
 			mf.Name, mf.ID, time.Now().Format(time.RFC3339), viaLabel, plan.Program, strings.Join(plan.Args, " "))
 		cmd.Stdout = logFile
@@ -1904,9 +1966,53 @@ func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArg
 		}
 		return nil, err
 	}
-	// Reap the child process in the background and finalize the per-pack launch log cleanly.
+
+	startTime := time.Now().UTC()
+	pid := cmd.Process.Pid
+	mf.LastPlayed = startTime
+	_ = m.saveManifest(mf)
+
+	m.runMu.Lock()
+	if m.running == nil {
+		m.running = make(map[string]*runningProc)
+	}
+	m.running[mf.ID] = &runningProc{
+		info: RunningInstance{
+			PackID:    mf.ID,
+			PID:       pid,
+			StartedAt: startTime,
+			Via:       viaLabel,
+			LogPath:   logPath,
+		},
+		cmd: cmd,
+	}
+	cb := m.onRunEvent
+	m.runMu.Unlock()
+	if cb != nil {
+		cb(mf.ID, true, pid, nil)
+	}
+
+	// Reap the child process in the background, record playtime, and finalize the per-pack launch log cleanly.
+	packIDCopy := mf.ID
 	go func() {
 		waitErr := cmd.Wait()
+		elapsed := int64(time.Since(startTime).Seconds())
+
+		m.runMu.Lock()
+		if cur, ok := m.running[packIDCopy]; ok && cur.cmd == cmd {
+			delete(m.running, packIDCopy)
+		}
+		exitCB := m.onRunEvent
+		m.runMu.Unlock()
+
+		if elapsed > 0 {
+			if latestMF, lerr := m.LoadManifest(packIDCopy); lerr == nil {
+				latestMF.PlaytimeSeconds += elapsed
+				latestMF.LastPlayed = startTime
+				_ = m.saveManifest(latestMF)
+			}
+		}
+
 		if logFile != nil {
 			if waitErr != nil {
 				_, _ = fmt.Fprintf(logFile, "\n=== Process exited with error: %v (%s) ===\n", waitErr, time.Now().Format(time.RFC3339))
@@ -1914,6 +2020,9 @@ func (m *Manager) LaunchPackWithWrapper(packID, wrapperOverride string, extraArg
 				_, _ = fmt.Fprintf(logFile, "\n=== Process exited cleanly (%s) ===\n", time.Now().Format(time.RFC3339))
 			}
 			_ = logFile.Close()
+		}
+		if exitCB != nil {
+			exitCB(packIDCopy, false, pid, waitErr)
 		}
 	}()
 	return cmd, nil

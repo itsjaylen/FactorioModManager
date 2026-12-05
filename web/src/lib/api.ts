@@ -12,6 +12,8 @@ import type {
   PackManifest,
   PortalModDetailResponse,
   PortalModSummary,
+  SaveDetail,
+  ShortcutResult,
   UpdateStatus,
   WebSettings,
   WhyResponse,
@@ -66,12 +68,33 @@ export const api = {
   getPack: (id: string) => request<PackDetailResponse>('GET', `/api/packs/${encodeURIComponent(id)}`),
   deletePack: (id: string) => request<{ deleted: string }>('DELETE', `/api/packs/${encodeURIComponent(id)}`),
   activatePack: (id: string) => request<{ active_pack: string }>('POST', `/api/packs/${encodeURIComponent(id)}/activate`),
-  launchPack: (id: string, via?: string) =>
-    request<{ pid: number; via?: string }>(
+  launchPack: (id: string, via?: string, loadGame?: string) => {
+    const body: Record<string, string> = {};
+    if (via) body.via = via;
+    if (loadGame) body.load_game = loadGame;
+    return request<{ pid: number; via?: string }>(
       'POST',
       `/api/packs/${encodeURIComponent(id)}/launch`,
-      via ? { via } : undefined
+      Object.keys(body).length > 0 ? body : undefined
+    );
+  },
+  killPack: (id: string) =>
+    request<{ killed: string }>('POST', `/api/packs/${encodeURIComponent(id)}/kill`),
+  createShortcut: (id: string, target: 'applications' | 'desktop' = 'applications') =>
+    request<ShortcutResult>('POST', `/api/packs/${encodeURIComponent(id)}/shortcut`, { target }),
+  inspectPackSaves: (id: string) =>
+    request<{ saves: SaveDetail[]; saves_dir: string; isolated_saves: boolean }>(
+      'GET',
+      `/api/packs/${encodeURIComponent(id)}/saves`
     ),
+  backupPackSave: (id: string, name: string) =>
+    request<{ backup_path: string; backup_name: string }>(
+      'POST',
+      `/api/packs/${encodeURIComponent(id)}/saves/backup`,
+      { name }
+    ),
+  deletePackSave: (id: string, name: string) =>
+    request<{ deleted: string }>('POST', `/api/packs/${encodeURIComponent(id)}/saves/delete`, { name }),
   clonePack: (id: string, name: string) =>
     request<{ started: boolean }>('POST', `/api/packs/${encodeURIComponent(id)}/clone`, { name }),
   setIsolatedSaves: (id: string, enabled: boolean) =>
@@ -89,6 +112,7 @@ export const api = {
       notes?: string;
       description?: string;
       factorio_version?: string;
+      factorio_binary?: string;
       launch_wrapper?: string;
       launch_args?: string;
     }
@@ -99,6 +123,7 @@ export const api = {
       notes: string;
       description: string;
       factorio_version: string;
+      factorio_binary: string;
       launch_wrapper: string;
       launch_args: string;
     }>('POST', `/api/packs/${encodeURIComponent(id)}/meta`, payload),
@@ -176,6 +201,10 @@ export const api = {
       mods,
       no_deps: noDeps,
     }),
+  addLocalMod: (
+    id: string,
+    payload: { path?: string; symlink?: boolean; file_name?: string; file_base64?: string }
+  ) => request<{ mod: { name: string; version: string } }>('POST', `/api/packs/${encodeURIComponent(id)}/mods/local`, payload),
   bulkMods: (id: string, action: 'enable' | 'disable' | 'pin' | 'unpin' | 'remove', mods: string[]) =>
     request<{ action: string; changed: string[] }>('POST', `/api/packs/${encodeURIComponent(id)}/mods/bulk`, {
       action,
@@ -246,12 +275,13 @@ export const api = {
   deleteSetting: (id: string, scope: string, name: string) =>
     request<{ deleted: string }>('DELETE', `/api/packs/${encodeURIComponent(id)}/settings`, { scope, name }),
 
-  portalSearch: (opts: { q?: string; sort?: string; version?: string; category?: string }) => {
+  portalSearch: (opts: { q?: string; sort?: string; version?: string; category?: string; tag?: string }) => {
     const params = new URLSearchParams();
     if (opts.q) params.set('q', opts.q);
     if (opts.sort) params.set('sort', opts.sort);
     if (opts.version) params.set('version', opts.version);
     if (opts.category) params.set('category', opts.category);
+    if (opts.tag) params.set('tag', opts.tag);
     return request<{ mods: PortalModSummary[]; total: number }>('GET', `/api/portal/search?${params.toString()}`);
   },
   portalSync: (version: string) =>

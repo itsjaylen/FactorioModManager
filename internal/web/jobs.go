@@ -62,6 +62,22 @@ func (s *Server) finishJob(level, msg string) {
 	s.broadcastLocked()
 }
 
+func (s *Server) emitNotice(level, msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job.Busy {
+		return
+	}
+	s.job.Seq++
+	s.job = JobState{
+		Busy:    false,
+		Message: msg,
+		Level:   level,
+		Seq:     s.job.Seq,
+	}
+	s.broadcastLocked()
+}
+
 func (s *Server) broadcastLocked() {
 	snap := s.job
 	listener := s.jobListener

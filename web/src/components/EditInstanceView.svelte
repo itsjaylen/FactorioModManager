@@ -10,14 +10,17 @@
     SlidersHorizontal,
     HeartPulse,
     Play,
+    Square,
     ChevronDown,
     Star,
     ArrowUpCircle,
+    HardDrive,
   } from '@lucide/svelte';
   import { api, packIconUrl } from '../lib/api';
   import { store } from '../lib/store.svelte';
   import type { PackTab } from '../lib/types';
   import ModsView from './ModsView.svelte';
+  import SavesView from './SavesView.svelte';
   import LogsView from './LogsView.svelte';
   import NotesView from './NotesView.svelte';
   import InstanceOptionsView from './InstanceOptionsView.svelte';
@@ -37,6 +40,9 @@
   const hasErrors = $derived((pk?.health?.issues || []).some((i) => i.severity === 'error'));
   const hasNotes = $derived(!!(mf?.notes && mf.notes.trim().length > 0));
   const defaultVia = $derived((store.overview?.config?.launch_wrapper || '').trim() || 'auto');
+  const runningInfo = $derived(
+    pk?.running ?? (mf ? store.overview?.running_packs?.[mf.id] ?? null : null)
+  );
 
   let launchMenuOpen = $state(false);
   let launchMenuEl = $state<HTMLDivElement | null>(null);
@@ -68,6 +74,7 @@
 
   const navItems: Array<{ id: PackTab; label: string; icon: typeof Boxes }> = [
     { id: 'mods', label: 'Mods', icon: Boxes },
+    { id: 'saves', label: 'Saves', icon: HardDrive },
     { id: 'logs', label: 'Factorio Log', icon: ScrollText },
     { id: 'notes', label: 'Notes', icon: FileText },
     { id: 'options', label: 'Instance', icon: SlidersHorizontal },
@@ -84,7 +91,18 @@
       const res = await api.launchPack(mf.id, via);
       const viaText = res.via ? ` via ${res.via}` : '';
       store.notify(`Launched Factorio (PID ${res.pid}${viaText}).`, 'success');
-      setTimeout(() => void store.refreshOverview(), 1500);
+      setTimeout(() => void store.refreshAll(), 1000);
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
+
+  async function handleKill() {
+    if (!mf) return;
+    try {
+      await api.killPack(mf.id);
+      store.notify(`Sent terminate signal to ${mf.name}.`, 'warn');
+      setTimeout(() => void store.refreshAll(), 800);
     } catch (e) {
       store.notify((e as Error).message, 'error');
     }
@@ -195,6 +213,17 @@
           Check Updates
         </button>
 
+        {#if runningInfo}
+          <button
+            onclick={handleKill}
+            class="flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] border border-red-500/40 bg-red-500/15 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
+            title={`Terminate running Factorio (PID ${runningInfo.pid})`}
+          >
+            <Square class="h-3 w-3 fill-current" />
+            Kill (PID {runningInfo.pid})
+          </button>
+        {/if}
+
         <div class="relative flex" bind:this={launchMenuEl}>
           <button
             onclick={() => handleLaunch()}
@@ -248,6 +277,8 @@
     <div class="min-w-0 flex-1 overflow-hidden">
       {#if store.packTab === 'mods'}
         <ModsView />
+      {:else if store.packTab === 'saves'}
+        <SavesView />
       {:else if store.packTab === 'logs'}
         <LogsView />
       {:else if store.packTab === 'notes'}

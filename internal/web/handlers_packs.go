@@ -26,6 +26,14 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		cacheStats, _ = s.mgr.Portal.Cache.Stats(r.Context())
 	}
 	running, pid := factorio.IsFactorioRunning()
+	runningPacks := s.mgr.RunningInstances()
+	if !running && len(runningPacks) > 0 {
+		running = true
+		for _, inst := range runningPacks {
+			pid = inst.PID
+			break
+		}
+	}
 	creds := s.mgr.Config.ResolveCredentials()
 	oxi := s.mgr.Config.Compression.ResolveOxipng()
 
@@ -39,6 +47,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"factorio_version":  s.mgr.Config.FactorioVersion,
 		"factorio_running":  running,
 		"factorio_pid":      pid,
+		"running_packs":     runningPacks,
 		"username":          creds.Username,
 		"credentials_src":   creds.Source,
 		"link_mode":         s.mgr.Config.LinkMode,
@@ -221,9 +230,14 @@ func (s *Server) handleGetPack(w http.ResponseWriter, r *http.Request) {
 	})
 
 	iconPath, _, iconUpdated := s.mgr.PackIconPath(mf.ID)
+	var runningInfo *pack.RunningInstance
+	if inst, ok := s.mgr.IsPackRunning(mf.ID); ok {
+		runningInfo = &inst
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"manifest":        mf,
 		"is_active":       s.mgr.Config.ActivePack == mf.ID,
+		"running":         runningInfo,
 		"has_icon":        iconPath != "",
 		"icon_updated_at": iconUpdated,
 		"mods":            mods,
@@ -268,13 +282,18 @@ func (s *Server) handleActivatePack(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLaunchPack(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Via string `json:"via"`
+		Via      string `json:"via"`
+		LoadGame string `json:"load_game"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	cmd, err := s.mgr.LaunchPackWithWrapper(id, body.Via, nil)
+	var extraArgs []string
+	if lg := strings.TrimSpace(body.LoadGame); lg != "" {
+		extraArgs = append(extraArgs, "--load-game", lg)
+	}
+	cmd, err := s.mgr.LaunchPackWithWrapper(id, body.Via, extraArgs)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -287,6 +306,15 @@ func (s *Server) handleLaunchPack(w http.ResponseWriter, r *http.Request) {
 		via = "auto"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pid": cmd.Process.Pid, "via": via})
+}
+
+func (s *Server) handleKillPack(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.mgr.KillPack(id); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"killed": id})
 }
 
 func (s *Server) handleClonePack(w http.ResponseWriter, r *http.Request) {

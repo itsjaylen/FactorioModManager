@@ -4,14 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jaylen/factorio-modpackmanager/internal/config"
 	"github.com/jaylen/factorio-modpackmanager/internal/pack"
@@ -550,5 +553,158 @@ func TestWebExportDiffBisectAndInstanceMeta(t *testing.T) {
 	recBisect := doJSON(t, h, http.MethodGet, "/api/packs/"+mfA.ID+"/bisect", nil, "")
 	if recBisect.Code != http.StatusOK || !strings.Contains(recBisect.Body.String(), `"active":false`) {
 		t.Fatalf("GET bisect status failed: %d %s", recBisect.Code, recBisect.Body.String())
+	}
+}
+
+func TestWebProcessKillSavesShortcutLocalModAndTags(t *testing.T) {
+	srv, mgr := newTestServer(t)
+	h := srv.Handler()
+
+	mf, err := mgr.CreatePack("Power Pack", "2.1", "test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Add local mod via base64 .zip upload
+	var modBuf bytes.Buffer
+	zw := zip.NewWriter(&modBuf)
+	fw, err := zw.Create("my-local-mod_1.2.3/info.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte(`{"name":"my-local-mod","version":"1.2.3","title":"My Local Mod","author":"Dev","factorio_version":"2.1","dependencies":["base >= 2.0"]}`))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recLocal := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/mods/local", map[string]any{
+		"file_name":   "my-local-mod_1.2.3.zip",
+		"file_base64": base64.StdEncoding.EncodeToString(modBuf.Bytes()),
+	}, "")
+	if recLocal.Code != http.StatusOK || !strings.Contains(recLocal.Body.String(), `"my-local-mod"`) {
+		t.Fatalf("POST add local mod failed: %d %s", recLocal.Code, recLocal.Body.String())
+	}
+
+	// 2. Inspect, backup, and delete saves
+	savesDir := filepath.Join(mgr.Config.FactorioDataDir, "saves")
+	if err := os.MkdirAll(savesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(savesDir, "factory-1.zip"), []byte("dummy-save"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recSaves := doJSON(t, h, http.MethodGet, "/api/packs/"+mf.ID+"/saves", nil, "")
+	if recSaves.Code != http.StatusOK || !strings.Contains(recSaves.Body.String(), `"factory-1.zip"`) {
+		t.Fatalf("GET pack saves failed: %d %s", recSaves.Code, recSaves.Body.String())
+	}
+	recBackup := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/saves/backup", map[string]any{
+		"name": "factory-1.zip",
+	}, "")
+	if recBackup.Code != http.StatusOK || !strings.Contains(recBackup.Body.String(), "factory-1-backup-") {
+		t.Fatalf("POST backup save failed: %d %s", recBackup.Code, recBackup.Body.String())
+	}
+	recDelSave := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/saves/delete", map[string]any{
+		"name": "factory-1.zip",
+	}, "")
+	if recDelSave.Code != http.StatusOK {
+		t.Fatalf("POST delete save failed: %d %s", recDelSave.Code, recDelSave.Body.String())
+	}
+
+	// 3. Create OS desktop shortcut (isolated HOME)
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(fakeHome, ".local", "share"))
+	recShortcut := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/shortcut", map[string]any{
+		"target": "applications",
+	}, "")
+	if recShortcut.Code != http.StatusOK {
+		t.Fatalf("POST shortcut failed: %d %s", recShortcut.Code, recShortcut.Body.String())
+	}
+	var scResp struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(recShortcut.Body.Bytes(), &scResp); err != nil || scResp.Path == "" {
+		t.Fatalf("invalid shortcut response: %s", recShortcut.Body.String())
+	}
+	if _, err := os.Stat(scResp.Path); err != nil {
+		t.Fatalf("expected shortcut file at %s: %v", scResp.Path, err)
+	}
+
+	// 4. Portal tag search (indexed tag + keyword fallback)
+	if err := mgr.Portal.Cache.UpsertCatalog(context.Background(), []portal.ModSummary{
+		{
+			Name:           "cybersyn",
+			Title:          "Project Cybersyn",
+			Owner:          "Mami",
+			Summary:        "Logistics train network manager",
+			Category:       "content",
+			DownloadsCount: 500000,
+		},
+		{
+			Name:           "custom-tagged",
+			Title:          "Opaque Name",
+			Owner:          "Dev",
+			Summary:        "Something totally unrelated",
+			Category:       "utilities",
+			Tags:           []string{"planets"},
+			DownloadsCount: 100,
+		},
+	}, "2.1"); err != nil {
+		t.Fatal(err)
+	}
+	recTagTrains := doJSON(t, h, http.MethodGet, "/api/portal/search?tag=trains", nil, "")
+	if recTagTrains.Code != http.StatusOK || !strings.Contains(recTagTrains.Body.String(), `"cybersyn"`) {
+		t.Fatalf("GET tag=trains failed: %d %s", recTagTrains.Code, recTagTrains.Body.String())
+	}
+	recTagPlanets := doJSON(t, h, http.MethodGet, "/api/portal/search?tag=planets", nil, "")
+	if recTagPlanets.Code != http.StatusOK || !strings.Contains(recTagPlanets.Body.String(), `"custom-tagged"`) {
+		t.Fatalf("GET tag=planets failed: %d %s", recTagPlanets.Code, recTagPlanets.Body.String())
+	}
+
+	// 5. Per-pack factorio_binary override + live process tracking + KillPack
+	if runtime.GOOS != "windows" {
+		fakeBin := filepath.Join(t.TempDir(), "fake-factorio")
+		if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		recMeta := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/meta", map[string]any{
+			"factorio_binary": fakeBin,
+		}, "")
+		if recMeta.Code != http.StatusOK || !strings.Contains(recMeta.Body.String(), fakeBin) {
+			t.Fatalf("POST factorio_binary meta failed: %d %s", recMeta.Code, recMeta.Body.String())
+		}
+
+		recLaunch := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/launch", map[string]any{
+			"via": "direct",
+		}, "")
+		if recLaunch.Code != http.StatusOK {
+			t.Fatalf("POST launch failed: %d %s", recLaunch.Code, recLaunch.Body.String())
+		}
+		if _, running := mgr.IsPackRunning(mf.ID); !running {
+			t.Fatalf("expected pack %s to be tracked as running", mf.ID)
+		}
+
+		recKill := doJSON(t, h, http.MethodPost, "/api/packs/"+mf.ID+"/kill", nil, "")
+		if recKill.Code != http.StatusOK {
+			t.Fatalf("POST kill failed: %d %s", recKill.Code, recKill.Body.String())
+		}
+
+		// Wait briefly for the killed process to be reaped cleanly.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, running := mgr.IsPackRunning(mf.ID); !running {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if _, running := mgr.IsPackRunning(mf.ID); running {
+			t.Fatalf("expected pack %s to stop running after Kill", mf.ID)
+		}
+		updatedMF, err := mgr.LoadManifest(mf.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updatedMF.LastPlayed.IsZero() {
+			t.Fatalf("expected LastPlayed to be recorded after launch")
+		}
 	}
 }

@@ -50,10 +50,13 @@ type Manifest struct {
 	Group           string                       `json:"group,omitempty"`
 	Notes           string                       `json:"notes,omitempty"`
 	IconFile        string                       `json:"icon_file,omitempty"`
+	FactorioBinary  string                       `json:"factorio_binary,omitempty"`
 	LaunchWrapper   string                       `json:"launch_wrapper,omitempty"`
 	LaunchArgs      string                       `json:"launch_args,omitempty"`
 	FactorioVersion string                       `json:"factorio_version"`
 	IsolatedSaves   bool                         `json:"isolated_saves,omitempty"`
+	LastPlayed      time.Time                    `json:"last_played,omitempty"`
+	PlaytimeSeconds int64                        `json:"playtime_seconds,omitempty"`
 	CreatedAt       time.Time                    `json:"created_at"`
 	UpdatedAt       time.Time                    `json:"updated_at"`
 	Mods            map[string]ModEntry          `json:"mods"`
@@ -111,7 +114,21 @@ type PackSummary struct {
 	IconUpdatedAt   int64
 	IsolatedSaves   bool
 	IsActive        bool
+	FactorioBinary  string
+	LastPlayed      time.Time
+	PlaytimeSeconds int64
+	Running         bool
+	RunningPID      int
 	UpdatedAt       time.Time
+}
+
+// RunningInstance describes an active Factorio process launched and tracked by FMM.
+type RunningInstance struct {
+	PackID    string    `json:"pack_id"`
+	PID       int       `json:"pid"`
+	StartedAt time.Time `json:"started_at"`
+	Via       string    `json:"via"`
+	LogPath   string    `json:"log_path,omitempty"`
 }
 
 // UpdateStatus reports the update check outcome for a single mod in a pack.

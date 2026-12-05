@@ -54,6 +54,7 @@ type ModSummary struct {
 	Summary        string    `json:"summary"`
 	DownloadsCount int       `json:"downloads_count"`
 	Category       string    `json:"category"`
+	Tags           []string  `json:"tags,omitempty"`
 	Score          float64   `json:"score"`
 	Thumbnail      string    `json:"thumbnail,omitempty"`
 	LatestRelease  *Release  `json:"latest_release,omitempty"`
@@ -124,6 +125,7 @@ type ListOptions struct {
 type SearchOptions struct {
 	Query           string
 	Category        string
+	Tag             string
 	FactorioVersion string
 	SortBy          string // "downloads", "name", "score", "updated"
 	Limit           int

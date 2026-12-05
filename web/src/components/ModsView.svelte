@@ -11,6 +11,8 @@
     X,
     Rows3,
     Rows4,
+    FolderPlus,
+    Upload,
   } from '@lucide/svelte';
   import { api, modThumbnailUrl } from '../lib/api';
   import { store } from '../lib/store.svelte';
@@ -29,6 +31,13 @@
   let quickInstall = $state('');
   let selected = $state<Record<string, boolean>>({});
   let brokenIcons = $state<Record<string, boolean>>({});
+  let dragOver = $state(false);
+  let dragDepth = 0;
+  let uploadingLocal = $state(false);
+  let localPanelOpen = $state(false);
+  let localPath = $state('');
+  let localSymlink = $state(false);
+  let localFileInput = $state<HTMLInputElement | null>(null);
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let scrollTop = $state(0);
@@ -170,6 +179,93 @@
     }
   }
 
+  function fileToBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadLocalZipFiles(files: FileList | File[]) {
+    if (!store.selectedPackId) return;
+    const zips = Array.from(files).filter((f) => f.name.toLowerCase().endsWith('.zip'));
+    if (zips.length === 0) {
+      store.notify('Drop or select Factorio mod .zip files.', 'warn');
+      return;
+    }
+    uploadingLocal = true;
+    let added = 0;
+    try {
+      for (const f of zips) {
+        if (f.size > 48 * 1024 * 1024) {
+          store.notify(`${f.name} exceeds 48 MiB upload limit — add it by local path instead.`, 'error');
+          continue;
+        }
+        const b64 = await fileToBase64(f);
+        await api.addLocalMod(store.selectedPackId, { file_name: f.name, file_base64: b64 });
+        added++;
+      }
+      if (added > 0) {
+        store.notify(`Added ${added} local mod${added === 1 ? '' : 's'}.`, 'success');
+        await store.refreshAll();
+      }
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    } finally {
+      uploadingLocal = false;
+    }
+  }
+
+  async function handleAddLocalByPath() {
+    if (!store.selectedPackId || !localPath.trim()) return;
+    uploadingLocal = true;
+    try {
+      const res = await api.addLocalMod(store.selectedPackId, {
+        path: localPath.trim(),
+        symlink: localSymlink,
+      });
+      store.notify(`Added local mod ${res.mod.name} v${res.mod.version}.`, 'success');
+      localPath = '';
+      localPanelOpen = false;
+      await store.refreshAll();
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    } finally {
+      uploadingLocal = false;
+    }
+  }
+
+  function onDragEnter(e: DragEvent) {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    dragOver = true;
+  }
+  function onDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+  }
+  function onDragLeave(e: DragEvent) {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragOver = false;
+  }
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    dragDepth = 0;
+    dragOver = false;
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      void uploadLocalZipFiles(e.dataTransfer.files);
+    }
+  }
+
   function roleBadgeClass(m: ModView): string {
     if (m.source === 'builtin') return 'text-zinc-500';
     if (m.source === 'local') return 'text-purple-300';
@@ -203,7 +299,38 @@
   ];
 </script>
 
-<div class="relative flex h-full flex-col overflow-hidden bg-[var(--t-bg)]">
+<input
+  bind:this={localFileInput}
+  type="file"
+  accept=".zip"
+  multiple
+  onchange={(e) => {
+    const files = (e.currentTarget as HTMLInputElement).files;
+    if (files && files.length > 0) void uploadLocalZipFiles(files);
+    (e.currentTarget as HTMLInputElement).value = '';
+  }}
+  class="hidden"
+/>
+
+<div
+  role="region"
+  aria-label="Mod list"
+  ondragenter={onDragEnter}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
+  ondrop={onDrop}
+  class="relative flex h-full flex-col overflow-hidden bg-[var(--t-bg)]"
+>
+  {#if dragOver}
+    <div
+      class="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-[var(--t-accent)] bg-[var(--t-bg)]/90 text-center"
+    >
+      <Upload class="h-7 w-7 text-[var(--t-accent)]" />
+      <div class="text-sm font-semibold text-[var(--t-text)]">Drop Factorio mod .zip files to install locally</div>
+      <div class="text-xs text-[var(--t-muted)]">Added to this pack as [local] mods and cached in the shared pool</div>
+    </div>
+  {/if}
+
   <!-- Single-Row Compact Toolbar -->
   <div class="flex flex-wrap items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-1.5">
     <div class="relative min-w-[180px] flex-1 max-w-xs">
@@ -255,6 +382,17 @@
       </div>
 
       <button
+        onclick={() => (localPanelOpen = !localPanelOpen)}
+        class="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition cursor-pointer {localPanelOpen
+          ? 'border-[var(--t-accent)] bg-[var(--t-accent)]/15 text-[var(--t-accent)]'
+          : 'border-[var(--t-border)] bg-[var(--t-elevated)] text-[var(--t-text)] hover:bg-[var(--t-hover)]'}"
+        title="Add local .zip or unpacked dev mod (or drag & drop .zip files here)"
+      >
+        <FolderPlus class="h-3.5 w-3.5" />
+        Local
+      </button>
+
+      <button
         onclick={() => (compactOverride = !compact)}
         class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--t-border)] bg-[var(--t-elevated)] text-zinc-400 hover:bg-[var(--t-hover)] hover:text-zinc-100 transition cursor-pointer"
         title={`Row density: ${compact ? 'Compact' : 'Cozy'} (click to toggle)`}
@@ -267,6 +405,47 @@
       </button>
     </div>
   </div>
+
+  {#if localPanelOpen}
+    <div
+      class="flex flex-wrap items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-well)] px-3 py-2 text-xs"
+    >
+      <button
+        onclick={() => localFileInput?.click()}
+        disabled={uploadingLocal}
+        class="inline-flex h-7 items-center gap-1.5 rounded-[3px] bg-[var(--t-accent)] px-2.5 text-xs font-semibold text-[var(--t-accent-text)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+      >
+        <Upload class="h-3.5 w-3.5" />
+        {uploadingLocal ? 'Adding...' : 'Pick .zip File(s)'}
+      </button>
+      <span class="text-[11px] text-[var(--t-muted)]">or path:</span>
+      <input
+        type="text"
+        bind:value={localPath}
+        onkeydown={(e) => e.key === 'Enter' && handleAddLocalByPath()}
+        placeholder="~/Downloads/my-mod_1.0.0.zip or ~/Projects/my-wip-mod"
+        class="h-7 min-w-[220px] flex-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-surface)] px-2 font-mono text-[11px] text-[var(--t-text)] placeholder:text-[var(--t-muted)]/60"
+      />
+      <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--t-text)] cursor-pointer select-none">
+        <input type="checkbox" bind:checked={localSymlink} class="accent-[var(--t-accent)]" />
+        Symlink dev dir
+      </label>
+      <button
+        onclick={handleAddLocalByPath}
+        disabled={uploadingLocal || !localPath.trim()}
+        class="h-7 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2.5 text-xs text-[var(--t-text)] hover:bg-[var(--t-hover)] disabled:opacity-40 cursor-pointer"
+      >
+        Add Path
+      </button>
+      <button
+        onclick={() => (localPanelOpen = false)}
+        class="inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-[var(--t-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)] cursor-pointer"
+        title="Close"
+      >
+        <X class="h-3.5 w-3.5" />
+      </button>
+    </div>
+  {/if}
 
   <!-- Table Column Header -->
   <div

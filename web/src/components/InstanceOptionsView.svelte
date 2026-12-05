@@ -10,8 +10,11 @@
     Upload,
     GitCompare,
     RefreshCw,
+    ExternalLink,
+    Clock,
   } from '@lucide/svelte';
   import { api, packIconUrl } from '../lib/api';
+  import { fmtPlaytime, fmtRelativeTime } from '../lib/format';
   import { store } from '../lib/store.svelte';
 
   const pk = $derived(store.pack);
@@ -21,6 +24,7 @@
   let group = $state('');
   let description = $state('');
   let factorioVersion = $state('2.1');
+  let factorioBinary = $state('');
   let launchWrapper = $state('');
   let launchArgs = $state('');
   let saving = $state(false);
@@ -35,6 +39,7 @@
       group = mf.group || '';
       description = mf.description || '';
       factorioVersion = mf.factorio_version || '2.0';
+      factorioBinary = mf.factorio_binary || '';
       launchWrapper = mf.launch_wrapper || '';
       launchArgs = mf.launch_args || '';
       iconBroken = false;
@@ -46,6 +51,7 @@
       (group.trim() !== (mf.group || '') ||
         description.trim() !== (mf.description || '') ||
         factorioVersion.trim() !== (mf.factorio_version || '') ||
+        factorioBinary.trim() !== (mf.factorio_binary || '') ||
         launchWrapper.trim() !== (mf.launch_wrapper || '') ||
         launchArgs.trim() !== (mf.launch_args || ''))
   );
@@ -58,6 +64,7 @@
         group: group.trim(),
         description: description.trim(),
         factorio_version: factorioVersion.trim() || mf.factorio_version,
+        factorio_binary: factorioBinary.trim(),
         launch_wrapper: launchWrapper.trim(),
         launch_args: launchArgs.trim(),
       });
@@ -67,6 +74,16 @@
       store.notify((e as Error).message, 'error');
     } finally {
       saving = false;
+    }
+  }
+
+  async function createShortcut(target: 'applications' | 'desktop') {
+    if (!mf) return;
+    try {
+      const res = await api.createShortcut(mf.id, target);
+      store.notify(`Created shortcut: ${res.path}`, 'success');
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
     }
   }
 
@@ -283,6 +300,17 @@
                 {pk.isolated_saves ? 'Enabled' : 'Disabled'}
               </button>
             </div>
+
+            <!-- Playtime & Last Played -->
+            <div class="flex items-center justify-between gap-3 px-3 py-2">
+              <div class="flex items-center gap-1.5 font-medium text-[var(--t-text)]">
+                <Clock class="h-3.5 w-3.5 text-[var(--t-muted)]" />
+                Playtime
+              </div>
+              <div class="font-mono text-[11px] text-[var(--t-muted)] tabular-nums">
+                {fmtPlaytime(mf.playtime_seconds)} · Last played: {fmtRelativeTime(mf.last_played)}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -295,6 +323,33 @@
             </div>
 
             <div class="divide-y divide-[var(--t-divider)] text-xs">
+              <div class="px-3 py-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="font-medium text-[var(--t-text)]">Factorio Binary Override</span>
+                  <span class="font-mono text-[10px] text-[var(--t-muted)]">multi-version support</span>
+                </div>
+                <div class="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    bind:value={factorioBinary}
+                    placeholder={`Inherit global (${store.overview?.config?.factorio_binary || 'auto-detected'})`}
+                    class="h-7 flex-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-well)] px-2 font-mono text-[11px] text-[var(--t-text)] placeholder:text-[var(--t-muted)]/60"
+                  />
+                  {#if factorioBinary}
+                    <button
+                      onclick={() => (factorioBinary = '')}
+                      class="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] text-[var(--t-muted)] hover:text-[var(--t-text)] cursor-pointer"
+                      title="Reset to global Factorio binary"
+                    >
+                      <X class="h-3 w-3" />
+                    </button>
+                  {/if}
+                </div>
+                <div class="mt-1 text-[10px] text-[var(--t-muted)]">
+                  Point this instance at a standalone Factorio install (e.g. 1.1 alongside Steam 2.1).
+                </div>
+              </div>
+
               <div class="px-3 py-2.5">
                 <div class="flex items-center justify-between">
                   <span class="font-medium text-[var(--t-text)]">Launch Wrapper Override</span>
@@ -390,6 +445,22 @@
                     Compare With Pack
                   </button>
                 {/if}
+                <button
+                  onclick={() => createShortcut('applications')}
+                  class="inline-flex h-7 items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2.5 text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+                  title="Create OS application menu shortcut (.desktop / .bat / .command)"
+                >
+                  <ExternalLink class="h-3 w-3" />
+                  App Menu Shortcut
+                </button>
+                <button
+                  onclick={() => createShortcut('desktop')}
+                  class="inline-flex h-7 items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2.5 text-[11px] text-[var(--t-text)] hover:bg-[var(--t-hover)] cursor-pointer"
+                  title="Create shortcut on Desktop"
+                >
+                  <ExternalLink class="h-3 w-3" />
+                  Desktop Shortcut
+                </button>
               </div>
             </div>
           </section>

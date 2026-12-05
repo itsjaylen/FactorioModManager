@@ -125,6 +125,7 @@ type PackMetaPatch struct {
 	Notes           *string
 	Description     *string
 	FactorioVersion *string
+	FactorioBinary  *string
 	LaunchWrapper   *string
 	LaunchArgs      *string
 }
@@ -149,6 +150,9 @@ func (m *Manager) UpdatePackMeta(packID string, patch PackMetaPatch) (*Manifest,
 		if v != "" {
 			mf.FactorioVersion = v
 		}
+	}
+	if patch.FactorioBinary != nil {
+		mf.FactorioBinary = strings.TrimSpace(*patch.FactorioBinary)
 	}
 	if patch.LaunchWrapper != nil {
 		lw := strings.TrimSpace(*patch.LaunchWrapper)

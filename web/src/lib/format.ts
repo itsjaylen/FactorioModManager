@@ -20,7 +20,7 @@ export function fmtNumber(n: number | undefined | null): string {
 export function fmtDate(iso: string | undefined | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return '—';
   return d.toLocaleString(undefined, {
     year: 'numeric',
     month: 'short',
@@ -28,4 +28,29 @@ export function fmtDate(iso: string | undefined | null): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function fmtPlaytime(seconds: number | undefined | null): string {
+  if (!seconds || seconds <= 0) return '0m';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
+}
+
+export function fmtRelativeTime(iso: string | undefined | null): string {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return 'Never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }

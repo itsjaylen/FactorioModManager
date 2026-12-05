@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Search, RefreshCw, Download, Check, Package } from '@lucide/svelte';
+  import { Search, RefreshCw, Download, Check, Package, Plus, X, ShoppingBag, Tag } from '@lucide/svelte';
   import { api, modThumbnailUrl } from '../lib/api';
   import { fmtNumber } from '../lib/format';
   import { store } from '../lib/store.svelte';
@@ -18,14 +18,35 @@
     { id: 'no-category', label: 'Uncategorized' },
   ];
 
+  const popularTags = [
+    { id: '', label: 'All Tags' },
+    { id: 'logistics', label: 'Logistics' },
+    { id: 'trains', label: 'Trains' },
+    { id: 'planets', label: 'Planets' },
+    { id: 'combat', label: 'Combat' },
+    { id: 'circuit-network', label: 'Circuits' },
+    { id: 'power', label: 'Power' },
+    { id: 'storage', label: 'Storage' },
+    { id: 'mining', label: 'Mining' },
+    { id: 'manufacturing', label: 'Manufacturing' },
+    { id: 'blueprints', label: 'Blueprints' },
+    { id: 'qol', label: 'QoL' },
+    { id: 'enemies', label: 'Enemies' },
+    { id: 'armor', label: 'Armor' },
+    { id: 'transportation', label: 'Vehicles' },
+    { id: 'environment', label: 'Environment' },
+  ];
+
   let query = $state('');
   let sortBy = $state('downloads');
   let category = $state('');
+  let tag = $state('');
   let versionFilter = $state('pack'); // 'pack' | 'all' | '2.1' | '2.0' | '1.1' | '1.0'
   let loading = $state(false);
   let mods = $state<PortalModSummary[]>([]);
   let total = $state(0);
   let broken = $state<Record<string, boolean>>({});
+  let queue = $state<string[]>([]);
 
   const packs = $derived(store.overview?.packs || []);
   const targetPack = $derived(packs.find((p) => p.ID === store.selectedPackId) ?? null);
@@ -34,6 +55,7 @@
     versionFilter === 'all' ? '' : versionFilter === 'pack' ? packVersion : versionFilter
   );
   const installedSet = $derived(new Set((store.pack?.mods || []).map((m) => m.name)));
+  const queueSet = $derived(new Set(queue));
   const showThumbs = $derived(store.overview?.web?.show_thumbnails !== false);
 
   async function searchPortal() {
@@ -43,6 +65,7 @@
         q: query,
         sort: sortBy,
         category,
+        tag,
         version: effectiveVersion,
       });
       mods = res.mods || [];
@@ -57,9 +80,41 @@
   $effect(() => {
     void sortBy;
     void category;
+    void tag;
     void effectiveVersion;
     void searchPortal();
   });
+
+  function toggleQueue(modName: string, ev: Event) {
+    ev.stopPropagation();
+    if (queue.includes(modName)) {
+      queue = queue.filter((m) => m !== modName);
+    } else {
+      queue = [...queue, modName];
+    }
+  }
+
+  async function installQueued() {
+    if (!store.selectedPackId) {
+      store.notify('Create or select a target modpack first.', 'warn');
+      return;
+    }
+    const list = queue.filter((m) => !installedSet.has(m));
+    if (list.length === 0) {
+      queue = [];
+      return;
+    }
+    try {
+      await api.installMods(store.selectedPackId, list);
+      store.notify(
+        `Installing ${list.length} queued mod(s) (+deps) into ${targetPack?.Name || store.selectedPackId}...`,
+        'info'
+      );
+      queue = [];
+    } catch (e) {
+      store.notify((e as Error).message, 'error');
+    }
+  }
 
   async function syncCatalog() {
     try {
@@ -191,6 +246,21 @@
         {/each}
       </div>
     </div>
+
+    <!-- Factorio Tag Filter Strip -->
+    <div class="flex items-center gap-1 overflow-x-auto border-t border-[var(--t-divider)] bg-[var(--t-well)]/60 px-3 py-1">
+      <Tag class="h-3 w-3 shrink-0 text-[var(--t-muted)]" />
+      {#each popularTags as t}
+        <button
+          onclick={() => (tag = t.id)}
+          class="h-5 shrink-0 rounded-[3px] px-2 font-mono text-[10px] transition cursor-pointer {tag === t.id
+            ? 'bg-[var(--t-accent)] font-semibold text-[var(--t-accent-text)]'
+            : 'text-[var(--t-muted)] hover:bg-[var(--t-hover)] hover:text-[var(--t-text)]'}"
+        >
+          {t.label}
+        </button>
+      {/each}
+    </div>
   </header>
 
   <!-- Dense Discover Grid -->
@@ -261,13 +331,31 @@
                     Installed
                   </span>
                 {:else}
-                  <button
-                    onclick={(e) => installMod(mod, e)}
-                    class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-2 text-[10px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
-                  >
-                    <Download class="h-3 w-3" />
-                    Install
-                  </button>
+                  {@const inQueue = queueSet.has(mod.name)}
+                  <div class="flex items-center gap-1">
+                    <button
+                      onclick={(e) => toggleQueue(mod.name, e)}
+                      class="inline-flex h-6 items-center gap-0.5 rounded border px-1.5 text-[10px] font-medium transition cursor-pointer {inQueue
+                        ? 'border-[var(--t-accent)] bg-[var(--t-accent)]/20 text-[var(--t-accent)]'
+                        : 'border-[var(--t-border)] bg-[var(--t-elevated)] text-[var(--t-muted)] hover:text-[var(--t-text)]'}"
+                      title={inQueue ? 'Remove from install queue' : 'Add to batch install queue'}
+                    >
+                      {#if inQueue}
+                        <Check class="h-2.5 w-2.5" />
+                        Queued
+                      {:else}
+                        <Plus class="h-2.5 w-2.5" />
+                        Queue
+                      {/if}
+                    </button>
+                    <button
+                      onclick={(e) => installMod(mod, e)}
+                      class="inline-flex h-6 items-center gap-1 rounded bg-amber-500 px-2 text-[10px] font-semibold text-zinc-950 hover:bg-amber-400 cursor-pointer"
+                    >
+                      <Download class="h-3 w-3" />
+                      Install
+                    </button>
+                  </div>
                 {/if}
               </div>
             </div>
@@ -276,4 +364,47 @@
       </div>
     {/if}
   </div>
+
+  <!-- Sticky Multi-Select Install Queue Bar -->
+  {#if queue.length > 0}
+    <div
+      class="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--t-border)] bg-[var(--t-surface)] px-3 py-2"
+    >
+      <div class="flex items-center gap-1.5 text-xs font-semibold text-[var(--t-text)]">
+        <ShoppingBag class="h-3.5 w-3.5 text-[var(--t-accent)]" />
+        <span>Queue ({queue.length})</span>
+      </div>
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-x-auto">
+        {#each queue as m (m)}
+          <span
+            class="inline-flex items-center gap-1 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-well)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--t-text)]"
+          >
+            {m}
+            <button
+              onclick={() => (queue = queue.filter((x) => x !== m))}
+              class="text-[var(--t-muted)] hover:text-red-300 cursor-pointer"
+              title="Remove from queue"
+            >
+              <X class="h-2.5 w-2.5" />
+            </button>
+          </span>
+        {/each}
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button
+          onclick={() => (queue = [])}
+          class="h-7 rounded-[3px] border border-[var(--t-border)] bg-[var(--t-elevated)] px-2 text-xs text-[var(--t-muted)] hover:text-[var(--t-text)] cursor-pointer"
+        >
+          Clear
+        </button>
+        <button
+          onclick={installQueued}
+          class="inline-flex h-7 items-center gap-1.5 rounded-[3px] bg-[var(--t-accent)] px-3 text-xs font-semibold text-[var(--t-accent-text)] hover:brightness-110 cursor-pointer"
+        >
+          <Download class="h-3.5 w-3.5" />
+          Install {queue.length} Mod{queue.length === 1 ? '' : 's'}
+        </button>
+      </div>
+    </div>
+  {/if}
 </div>

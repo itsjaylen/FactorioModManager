@@ -53,6 +53,7 @@ func OpenCache(dbPath string) (*Cache, error) {
 		owner TEXT NOT NULL,
 		summary TEXT NOT NULL,
 		category TEXT NOT NULL,
+		tags TEXT NOT NULL DEFAULT '',
 		downloads_count INTEGER NOT NULL DEFAULT 0,
 		score REAL NOT NULL DEFAULT 0,
 		latest_version TEXT NOT NULL DEFAULT '',
@@ -82,7 +83,28 @@ func OpenCache(dbPath string) (*Cache, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init cache schema: %w", err)
 	}
+	// Migrate existing caches that predate the tags column (ignore duplicate column error).
+	_, _ = db.Exec(`ALTER TABLE mods ADD COLUMN tags TEXT NOT NULL DEFAULT ''`)
 	return &Cache{db: db}, nil
+}
+
+func formatTagsColumn(tags []string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	var cleaned []string
+	seen := make(map[string]bool, len(tags))
+	for _, t := range tags {
+		v := strings.ToLower(strings.TrimSpace(t))
+		if v != "" && !seen[v] {
+			seen[v] = true
+			cleaned = append(cleaned, v)
+		}
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	return "," + strings.Join(cleaned, ",") + ","
 }
 
 // Close closes the underlying SQLite database.
@@ -105,14 +127,15 @@ func (c *Cache) UpsertCatalog(ctx context.Context, mods []ModSummary, factorioVe
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO mods (
-			name, title, owner, summary, category, downloads_count, score,
+			name, title, owner, summary, category, tags, downloads_count, score,
 			latest_version, factorio_version, released_at, raw_json, cached_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			title=excluded.title,
 			owner=excluded.owner,
 			summary=excluded.summary,
 			category=excluded.category,
+			tags=CASE WHEN excluded.tags != '' THEN excluded.tags ELSE mods.tags END,
 			downloads_count=excluded.downloads_count,
 			score=excluded.score,
 			latest_version=excluded.latest_version,
@@ -146,7 +169,7 @@ func (c *Cache) UpsertCatalog(ctx context.Context, mods []ModSummary, factorioVe
 			relAt = last.ReleasedAt
 		}
 		if _, err := stmt.ExecContext(ctx,
-			m.Name, m.Title, m.Owner, m.Summary, m.Category,
+			m.Name, m.Title, m.Owner, m.Summary, m.Category, formatTagsColumn(m.Tags),
 			m.DownloadsCount, m.Score, latestVer, facVer, relAt, string(raw), now,
 		); err != nil {
 			return err
@@ -185,6 +208,18 @@ func (c *Cache) Search(ctx context.Context, opts SearchOptions) ([]ModSummary, i
 	if cat := strings.TrimSpace(opts.Category); cat != "" {
 		where = append(where, `LOWER(category) = ?`)
 		args = append(args, strings.ToLower(cat))
+	}
+	if tag := strings.ToLower(strings.TrimSpace(opts.Tag)); tag != "" {
+		terms := tagSearchTerms(tag)
+		parts := make([]string, 0, 1+len(terms))
+		parts = append(parts, `LOWER(tags) LIKE ?`)
+		args = append(args, "%,"+tag+",%")
+		for _, term := range terms {
+			like := "%" + term + "%"
+			parts = append(parts, `(LOWER(name) LIKE ? OR LOWER(title) LIKE ? OR LOWER(summary) LIKE ?)`)
+			args = append(args, like, like, like)
+		}
+		where = append(where, "("+strings.Join(parts, " OR ")+")")
 	}
 	if fv := strings.TrimSpace(opts.FactorioVersion); fv != "" {
 		where = append(where, `(factorio_version = '' OR factorio_version = ?)`)
@@ -317,7 +352,53 @@ func (c *Cache) PutDetail(ctx context.Context, mod *ModFull, isFull bool) error 
 			not_found=0,
 			cached_at=excluded.cached_at
 	`, mod.Name, string(raw), isFullInt, time.Now().Unix())
+	if err == nil && len(mod.Tags) > 0 {
+		_, _ = c.db.ExecContext(ctx, `UPDATE mods SET tags = ? WHERE name = ?`, formatTagsColumn(mod.Tags), mod.Name)
+	}
 	return err
+}
+
+// tagSearchTerms returns fallback keywords for well-known Factorio Mod Portal tags so tag filters
+// work offline immediately after a lightweight /api/mods sync (before individual /full details are cached).
+func tagSearchTerms(tag string) []string {
+	switch tag {
+	case "logistics":
+		return []string{"logistic", "belt", "inserter", "bot", "robot", "loader", "pipe", "fluid"}
+	case "trains":
+		return []string{"train", "rail", "locomotive", "wagon", "cybersyn", "ltn", "station"}
+	case "combat":
+		return []string{"combat", "turret", "weapon", "ammo", "artillery", "gun", "laser", "tank", "spidertron"}
+	case "planets":
+		return []string{"planet", "space-age", "gleba", "fulgora", "vulcanus", "aquilo", "nauvis", "moon", "orbit", "platform"}
+	case "circuit-network":
+		return []string{"circuit", "combinator", "signal", "wire", "logic"}
+	case "power":
+		return []string{"power", "solar", "nuclear", "reactor", "steam", "turbine", "electric", "accumulator", "fusion"}
+	case "storage":
+		return []string{"storage", "warehouse", "chest", "silo", "container", "tank"}
+	case "mining":
+		return []string{"mining", "miner", "drill", "ore", "resource", "quarry", "patch"}
+	case "manufacturing":
+		return []string{"assembler", "furnace", "smelt", "recipe", "factory", "beacon", "module", "crafting"}
+	case "blueprints":
+		return []string{"blueprint", "planner", "ghost", "deconstruct", "upgrade"}
+	case "enemies":
+		return []string{"biter", "enemy", "enemies", "spitter", "worm", "pentapod", "rampant", "nest"}
+	case "armor":
+		return []string{"armor", "equipment", "grid", "exoskeleton", "shield", "roboport"}
+	case "transportation":
+		return []string{"vehicle", "car", "spidertron", "jetpack", "aircraft", "ship", "cargo", "teleport"}
+	case "environment":
+		return []string{"terrain", "tree", "water", "landfill", "biome", "cliff", "alien"}
+	case "qol":
+		return []string{"qol", "quality of life", "calculator", "planner", "helper", "squeak", "even distribution", "bottleneck", "rate"}
+	default:
+		clean := strings.ReplaceAll(tag, "-", " ")
+		if clean != "" {
+			return []string{clean}
+		}
+		return nil
+	}
 }
 
 // PutNotFound caches a negative lookup (404) so non-uploaded local mods aren't queried repeatedly.

@@ -113,6 +113,7 @@ func (s *Server) handleUpdatePackMeta(w http.ResponseWriter, r *http.Request) {
 		Notes           *string `json:"notes"`
 		Description     *string `json:"description"`
 		FactorioVersion *string `json:"factorio_version"`
+		FactorioBinary  *string `json:"factorio_binary"`
 		LaunchWrapper   *string `json:"launch_wrapper"`
 		LaunchArgs      *string `json:"launch_args"`
 	}
@@ -125,6 +126,7 @@ func (s *Server) handleUpdatePackMeta(w http.ResponseWriter, r *http.Request) {
 		Notes:           body.Notes,
 		Description:     body.Description,
 		FactorioVersion: body.FactorioVersion,
+		FactorioBinary:  body.FactorioBinary,
 		LaunchWrapper:   body.LaunchWrapper,
 		LaunchArgs:      body.LaunchArgs,
 	})
@@ -138,6 +140,7 @@ func (s *Server) handleUpdatePackMeta(w http.ResponseWriter, r *http.Request) {
 		"notes":            mf.Notes,
 		"description":      mf.Description,
 		"factorio_version": mf.FactorioVersion,
+		"factorio_binary":  mf.FactorioBinary,
 		"launch_wrapper":   mf.LaunchWrapper,
 		"launch_args":      mf.LaunchArgs,
 	})
@@ -694,4 +697,72 @@ func (s *Server) handleDiffPacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// --- Desktop Shortcut ---
+
+func (s *Server) handleCreateShortcut(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Target string `json:"target"` // "applications" or "desktop"
+	}
+	_ = decodeJSON(r, &body)
+	res, err := s.mgr.CreatePackShortcut(id, body.Target)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// --- Dedicated Saves Inspector & Actions ---
+
+func (s *Server) handleInspectPackSaves(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	saves, savesDir, isolated, err := s.mgr.InspectPackSaves(id)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"saves":          saves,
+		"saves_dir":      savesDir,
+		"isolated_saves": isolated,
+	})
+}
+
+func (s *Server) handleBackupPackSave(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeJSONError(w, http.StatusBadRequest, "provide save name")
+		return
+	}
+	dst, err := s.mgr.BackupPackSave(id, body.Name)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"backup_path": dst,
+		"backup_name": filepath.Base(dst),
+	})
+}
+
+func (s *Server) handleDeletePackSave(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" {
+		writeJSONError(w, http.StatusBadRequest, "provide save name")
+		return
+	}
+	if err := s.mgr.DeletePackSave(id, body.Name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": body.Name})
 }
